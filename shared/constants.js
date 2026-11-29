@@ -1,5 +1,5 @@
 // Rotbound — constantes partilhadas entre anfitrião (simulação) e clientes (ecrã).
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 export const TILE = 32;            // píxeis por bloco
 export const CHUNK = 32;           // blocos por chunk
 export const WORLD = 2048;         // blocos por lado

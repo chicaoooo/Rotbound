@@ -41,7 +41,7 @@ class ServerWorld extends BaseWorld {
 
 export class Game {
   constructor(opts, data) {
-    this.opts = { name: 'Mundo', seed: 1, password: '', maxPlayers: 4, friendlyFire: false, hardcore: false, savePath: null, cheats: true, ...opts };
+    this.opts = { name: 'Mundo', seed: 1, password: '', maxPlayers: 4, friendlyFire: false, hardcore: false, difficulty: 'normal', savePath: null, cheats: true, ...opts };
     this.items = data.items; this.recipes = data.recipes;
     this.recipeById = Object.fromEntries(this.recipes.map(r => [r.id, r]));
     this.unlocked = new Set(); // receitas aprendidas pelo grupo (partilhadas)
@@ -86,6 +86,8 @@ export class Game {
     if (this.opts.savePath && fs.existsSync(this.opts.savePath)) this.load();
     if (!this.daily.length) this.rollDaily();
   }
+
+  get D() { return DIFFICULTY[this.opts.difficulty] || DIFFICULTY.normal; }
 
   // ======================= Jogadores =======================
   playerCount() { let n = 0; for (const p of this.players.values()) n++; return n; }
@@ -908,12 +910,12 @@ export class Game {
     if (p.lying) p.lying = false;
     const ar = p.armor[1]; let red = 0;
     if (ar) { red = this.items[ar.id].red; this.wear(p, ar); }
-    dmg *= (1 - red);
+    dmg *= (1 - red) * this.D.dmg;
     if (p.downed) { p.downedT -= 3; return; }
     p.hp -= dmg; p.lastHit = this.tick;
     p.send({ t: 'fx', l: [{ k: 'hurt', a: Math.min(1, dmg / 30) }] });
     this.fx.push({ k: 'hit', x: p.x, y: p.y, dmg: Math.round(dmg), blood: 1, pl: 1 });
-    if (bite && rand() < 0.35) this.addInfection(p, 5 + rand() * 10); // nem todos os golpes são mordidas
+    if (bite && rand() < 0.35) this.addInfection(p, (5 + rand() * 10) * this.D.inf); // nem todos os golpes são mordidas
     if (src) { const a = Math.atan2(p.y - src.y, p.x - src.x); const k = src.def?.push || 1.5; p.kx += Math.cos(a) * k * 2; p.ky += Math.sin(a) * k * 2; }
     if (p.hp <= 0) this.downOrDie(p);
   }
@@ -981,7 +983,7 @@ export class Game {
     if (def.boss) hp = def.hp * (1 + 0.75 * Math.max(0, pmult - 1));
     const inRot = this.world.rot.isRot(Math.floor(x), Math.floor(y));
     const elite = !def.boss && (opts.elite ?? (n >= 15 && rand() < 0.12));
-    if (elite) hp *= 1.6; if (inRot) hp *= 1.25;
+    if (elite) hp *= 1.6; if (inRot) hp *= 1.25; hp *= this.D.hp;
     const z = {
       id: this.nextId++, kind: 'z', type, def, x, y, hp, maxHp: hp, r: def.r,
       speed: def.speed * (1 + Math.min(0.4, 0.02 * n)) * (inRot ? 1.1 : 1) * (0.9 + rand() * 0.2),
@@ -1194,7 +1196,7 @@ export class Game {
   startNight() {
     this.night++;
     const blood = this.night % 7 === 0;
-    const total = Math.round((8 + 4 * this.night) * this.playerMult() * (blood ? 2 : 1));
+    const total = Math.round((8 + 4 * this.night) * this.playerMult() * (blood ? 2 : 1) * this.D.count);
     this.nightPlan = { total, spawned: 0, acc: 0, blood, boss: this.night % 21 === 0, bossDone: false };
     this.world.rot.radius += 6; this.rotDirty = true;
     this.broadcast({ t: 'n', text: blood ? `Noite ${this.night} — LUA DE SANGUE!` : `Noite ${this.night}`, kind: blood ? 'blood' : 'warn', snd: blood ? 'roar' : 'alarm' });
@@ -1500,7 +1502,7 @@ export class Game {
     if (p.stamina < 0) p.stamina = 0;
     p.exhausted = p.stamina < 5;
     // fome
-    const hungerRate = (1 / 30) * (ran ? 2 : 1) * (1 - 0.15 * this.sk(p, 'estomago'));
+    const hungerRate = (1 / 30) * (ran ? 2 : 1) * (1 - 0.15 * this.sk(p, 'estomago')) * this.D.hunger;
     p.hunger = Math.max(0, p.hunger - hungerRate * dt);
     if (p.hunger <= 0) { p.starveAcc += dt; if (p.starveAcc > 3) { p.starveAcc = 0; p.hp -= 1; if (p.hp <= 0) this.downOrDie(p); } }
     if (p.hunger > 50 && !p.downed && p.hp < 100) { p.regenAcc += dt; if (p.regenAcc > 4) { p.regenAcc = 0; p.hp = Math.min(100, p.hp + 1); } }
@@ -1628,7 +1630,7 @@ export class Game {
   welcome(p) {
     return {
       t: 'welcome', id: p.id, seed: this.world.seed, name: this.opts.name, ver: VERSION, time: this.timeInfo(), rot: this.world.rot.state(),
-      spawn: this.spawn, rec: [...this.unlocked], ff: this.opts.friendlyFire, hc: this.opts.hardcore, pw: [...this.powered].filter(k => this.holofotes.has(k)),
+      spawn: this.spawn, rec: [...this.unlocked], diff: this.opts.difficulty, ff: this.opts.friendlyFire, hc: this.opts.hardcore, pw: [...this.powered].filter(k => this.holofotes.has(k)),
     };
   }
 
@@ -1642,7 +1644,7 @@ export class Game {
     const data = {
       version: VERSION, name: this.opts.name, seed: this.world.seed, clock: this.clock, night: this.night, nextId: this.nextId,
       rot: this.world.rot.state(), victory: this.victory, unlocked: [...this.unlocked], quests: { stats: this.stats, main: this.qMain, daily: this.daily, ach: this.ach }, players: this.savedPlayers, meta: Object.fromEntries(this.meta), regrow: this.regrow.map(r => ({ ...r, t: r.t - this.tick })),
-      drops: [...this.drops.values()].filter(d => d.bp), options: { friendlyFire: this.opts.friendlyFire, hardcore: this.opts.hardcore, password: this.opts.password },
+      drops: [...this.drops.values()].filter(d => d.bp), options: { friendlyFire: this.opts.friendlyFire, hardcore: this.opts.hardcore, password: this.opts.password, difficulty: this.opts.difficulty },
       savedAt: new Date().toISOString(), chunks,
     };
     try {
@@ -1658,7 +1660,7 @@ export class Game {
       const d = JSON.parse(fs.readFileSync(this.opts.savePath, 'utf8'));
       this.world = new ServerWorld(d.seed); this.spawn = this.world.gen.findSpawn();
       this.opts.seed = d.seed; this.opts.name = d.name || this.opts.name;
-      if (d.options) Object.assign(this.opts, { friendlyFire: d.options.friendlyFire, hardcore: d.options.hardcore });
+      if (d.options) Object.assign(this.opts, { friendlyFire: d.options.friendlyFire, hardcore: d.options.hardcore, difficulty: d.options.difficulty || 'normal' });
       this.clock = d.clock; this.night = d.night; this.nextId = d.nextId || 1; this.victory = !!d.victory;
       this.lastPhase = phaseAt(this.clock).k;
       if (this.lastPhase === 'noite') this.nightPlan = { total: 0, spawned: 0, acc: 0, blood: this.night % 7 === 0 };
@@ -1692,6 +1694,12 @@ export class Game {
   }
 }
 
+// Dificuldade escolhida ao criar o mundo
+export const DIFFICULTY = {
+  facil: { name: 'Fácil', count: 0.6, hp: 0.8, dmg: 0.7, inf: 0.6, hunger: 0.75 },
+  normal: { name: 'Normal', count: 1, hp: 1, dmg: 1, inf: 1, hunger: 1 },
+  dificil: { name: 'Difícil', count: 1.4, hp: 1.25, dmg: 1.3, inf: 1.25, hunger: 1.2 },
+};
 const HANDS = { name: 'Mãos', dmg: 5, cd: 0.45, range: 1.3, arc: 90, kb: 3 };
 
 export function encodeChunk(c) {

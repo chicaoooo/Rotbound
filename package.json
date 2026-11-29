@@ -1,6 +1,6 @@
 {
   "name": "rotbound",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Rotbound - Preso à Podridão. Sobrevivência cooperativa top-down (1 a 4 jogadores em LAN).",
   "type": "module",
   "main": "electron/main.js",
@@ -12,7 +12,8 @@
     "test": "node tools/test-net.js",
     "dist": "electron-builder",
     "exe": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && electron-builder --win portable --x64",
-    "instalador": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && electron-builder --win nsis --x64"
+    "instalador": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && electron-builder --win nsis --x64",
+    "versao": "node tools/set-version.js"
   },
   "dependencies": {
     "phaser": "^3.90.0",
@@ -67,5 +68,12 @@
     },
     "icon": "build/icon.png"
   },
-  "author": "Rotbound"
+  "author": "Rotbound",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chicaoooo/Rotbound.git"
+  },
+  "rotbound": {
+    "updateRepo": "chicaoooo/Rotbound"
+  }
 }

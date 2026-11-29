@@ -13,7 +13,7 @@ const slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'mundo';
 
 const srv = await startServer({
   name, seed: String(get('seed', Math.floor(Math.random() * 1e9))), password: get('pass', '') === true ? '' : get('pass', ''),
-  port: +get('porta', 7777), maxPlayers: +get('max', 4), friendlyFire: !!get('fogo-amigo', false), hardcore: !!get('hardcore', false),
+  port: +get('porta', 7777), maxPlayers: +get('max', 4), friendlyFire: !!get('fogo-amigo', false), hardcore: !!get('hardcore', false), difficulty: get('dificuldade', 'normal'),
   savePath: get('sem-gravar', false) ? null : path.join(saveDir, slug + '.json'), lan: !get('sem-lan', false), hostName: os.hostname(),
 });
 console.log(`Abre http://localhost:${srv.port} no navegador para jogar.`);

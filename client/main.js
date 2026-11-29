@@ -5,7 +5,9 @@ import { Hud, HELP_HTML } from './hud.js';
 import { makeScene, snapZoom } from './scene.js';
 import * as audio from './audio.js';
 import { stepPlayer } from '../shared/world.js';
-import { DT, PORT, VERSION } from '../shared/constants.js';
+import { DT, PORT, VERSION, WORLD } from '../shared/constants.js';
+import { Generator } from '../shared/world.js';
+import { seedFromString } from '../shared/noise.js';
 import { store } from './store.js';
 
 const R = window.rotbound || null;   // ponte do Electron (ausente no navegador)
@@ -34,9 +36,9 @@ async function boot() {
 
 // ======================= Menus =======================
 const HINTS = ['Os zombies não nascem perto da luz.', 'De 7 em 7 noites a lua fica vermelha.', 'Os livros estão nas estantes. Lê-os para aprender receitas.', 'Os Escavadores não atravessam metal.', 'Mata os Explosivos de longe.', 'Chá de ervas baixa a infeção.', 'O Rei da Podridão acorda na noite 21.'];
-function show(html) {
+function show(html, cls = '') {
   const m = $('#menu'); m.style.display = 'flex';
-  m.innerHTML = `<canvas id="menubg"></canvas><div class="box">${html}</div><div class="hint">${HINTS[(Math.random() * HINTS.length) | 0]}</div><div class="ver">Rotbound ${VERSION}</div>`;
+  m.innerHTML = `<canvas id="menubg"></canvas><div class="box ${cls}">${html}</div><div class="hint">${HINTS[(Math.random() * HINTS.length) | 0]}</div><div class="ver">Rotbound ${VERSION}</div>`;
   menuBg.start($('#menubg'));
   // foco: o primeiro campo de texto fica logo pronto a escrever
   const first = m.querySelector('.box input[type=text]'); if (first && !first.value) setTimeout(() => first.focus(), 30);
@@ -117,6 +119,31 @@ const menuBg = {
 };
 function nameRow() { setTimeout(() => { const i = $('#pname'); if (i) i.addEventListener('input', () => { const n = i.value.trim(); if (n) store.set('name', n); }); }, 0); return `<div class="row"><label>O teu nome</label><input id="pname" type="text" maxlength="16" value="${esc(store.get('name', 'Sobrevivente'))}"></div>`; }
 function readName() { const n = ($('#pname')?.value || '').trim() || 'Sobrevivente'; store.set('name', n); return n; }
+// ---------- atualizações ----------
+let updateInfo = null, updatePromise = null;
+function getUpdate(force) {
+  if (!R?.checkUpdate) return Promise.resolve(null);
+  if (!updatePromise || force) updatePromise = R.checkUpdate().then(u => (updateInfo = u)).catch(() => null);
+  return updatePromise;
+}
+async function showUpdateBanner() {
+  const u = await getUpdate(); const box = $('#menu .box'); if (!u?.available || !box || box.querySelector('.upbanner')) return;
+  const d = document.createElement('div'); d.className = 'upbanner';
+  d.innerHTML = `<div><b>Nova versão disponível: ${esc(u.latest)}</b><span class="dim small">Tens a ${esc(u.current)}. ${u.asset ? 'O instalador é descarregado e aberto automaticamente.' : ''}</span>
+    <div class="upbar" style="display:none"><i></i></div></div>
+    <div class="upbtns"><button class="pri" id="upgo">Atualizar</button><button id="upnotes">Novidades</button></div>`;
+  box.insertBefore(d, box.firstChild.nextSibling);
+  $('#upnotes').onclick = () => R.openUpdatePage();
+  $('#upgo').onclick = async () => {
+    $('#upgo').disabled = true; $('#upgo').textContent = 'A descarregar…'; d.querySelector('.upbar').style.display = 'block';
+    R.onUpdateProgress((f) => { d.querySelector('.upbar i').style.width = Math.round(f * 100) + '%'; $('#upgo').textContent = Math.round(f * 100) + ' %'; });
+    const r = await R.installUpdate();
+    if (!r.ok) { $('#upgo').disabled = false; $('#upgo').textContent = 'Tentar de novo'; d.querySelector('.dim').textContent = r.error; }
+    else if (r.opened) { $('#upgo').disabled = false; $('#upgo').textContent = 'Atualizar'; }
+    else $('#upgo').textContent = 'A abrir o instalador…';
+  };
+}
+
 const LOGO = `<div class="logo"><h1><span>ROT</span>BOUND</h1><p>PRESO À PODRIDÃO</p><p class="tag">De dia preparas-te. À noite aguentas.</p></div>`;
 
 function mainMenu(msg) {
@@ -126,7 +153,10 @@ function mainMenu(msg) {
       <button class="mbtn" id="create">Criar jogo (LAN)<small>És o anfitrião. Até 4 jogadores na mesma rede.</small></button>
       <button class="mbtn" id="join">Entrar em jogo<small>Procura jogos na rede local ou escreve o IP.</small></button>
       <button class="mbtn" id="help">Controlos e primeiros passos</button>
-      <button class="mbtn quit" id="quit">Sair</button><div class="err">${esc(msg || '')}</div>`);
+      <button class="mbtn quit" id="quit">Sair</button><div class="err">${esc(msg || '')}</div>
+      <div class="upcheck"><button id="upcheck">Procurar atualizações</button><span id="upmsg" class="dim"></span></div>`);
+    $('#upcheck').onclick = async () => { $('#upmsg').textContent = ' a verificar…'; updateInfo = null; const u = await getUpdate(true); $('#upmsg').textContent = u?.error ? ' ' + u.error : u?.available ? '' : ` Tens a versão mais recente (${VERSION}).`; showUpdateBanner(); };
+    showUpdateBanner();
     $('#solo').onclick = () => { readName(); createMenu(true); };
     $('#create').onclick = () => { readName(); createMenu(false); };
     $('#join').onclick = () => { readName(); joinMenu(); };
@@ -144,35 +174,118 @@ function mainMenu(msg) {
   $('#help').onclick = () => { show(`<h2>Controlos</h2>${HELP_HTML}<div class="actions"><button id="back">Voltar</button></div>`); $('#back').onclick = () => mainMenu(); };
 }
 
-async function createMenu(solo) {
+// ---------- pré-visualização do mapa a partir da seed (mesmo gerador do anfitrião) ----------
+const BIOME_COL = { floresta: '#2f5a26', planicie: '#7a8440', montanha: '#86857f', pantano: '#4e4c2c', cidade: '#5c5c66', agua: '#2f5f8a', agua_funda: '#1c3d63', praia: '#c2ad72', cratera: '#2c3420' };
+const genCache = new Map();
+function generatorFor(seedText) {
+  const seed = seedFromString(seedText); if (genCache.has(seed)) return genCache.get(seed);
+  const g = new Generator(seed); genCache.set(seed, g); if (genCache.size > 12) genCache.delete(genCache.keys().next().value);
+  return g;
+}
+function drawPreview(cv, seedText, withMarks = true) {
+  const g = generatorFor(seedText); const OUT = cv.width; const N = Math.min(OUT, 96); const step = WORLD / N;
+  const tmp = document.createElement('canvas'); tmp.width = tmp.height = N; const tctx = tmp.getContext('2d');
+  const img = tctx.createImageData(N, N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const wx = (x + 0.5) * step, wy = (y + 0.5) * step;
+    let col = BIOME_COL[g.biome(wx | 0, wy | 0)] || '#000';
+    if (Math.hypot(wx - WORLD / 2, wy - WORLD / 2) < 75) col = '#3c4428'; // Podridão inicial
+    const n = parseInt(col.slice(1), 16), i = (y * N + x) * 4;
+    img.data[i] = n >> 16; img.data[i + 1] = (n >> 8) & 255; img.data[i + 2] = n & 255; img.data[i + 3] = 255;
+  }
+  tctx.putImageData(img, 0, 0);
+  const ctx = cv.getContext('2d'); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(tmp, 0, 0, OUT, OUT);
+  if (!withMarks) return;
+  const sp = g.findSpawn(); const k = OUT / WORLD; const N2 = OUT;
+  ctx.strokeStyle = '#9cd040'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(N2 / 2, N2 / 2, 75 * k + 4, 0, 7); ctx.stroke();
+  ctx.fillStyle = '#e8a040'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sp.x * k, sp.y * k, 5, 0, 7); ctx.fill(); ctx.stroke();
+}
+const DIFFS = [
+  { id: 'facil', name: 'Fácil', d: 'Menos zombies, mais fracos. Fome e infeção mais lentas.' },
+  { id: 'normal', name: 'Normal', d: 'A experiência pensada para o jogo.' },
+  { id: 'dificil', name: 'Difícil', d: 'Hordas 40 % maiores, zombies mais fortes, fome mais rápida.' },
+];
+const DIFF_NAME = Object.fromEntries(DIFFS.map(d => [d.id, d.name]));
+function ago(iso) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000; if (!isFinite(s)) return '';
+  if (s < 90) return 'agora mesmo'; if (s < 3600) return `há ${Math.round(s / 60)} min`; if (s < 86400) return `há ${Math.round(s / 3600)} h`;
+  if (s < 86400 * 30) return `há ${Math.round(s / 86400)} dias`; return new Date(iso).toLocaleDateString('pt-PT');
+}
+
+async function createMenu(solo, tab) {
   const saves = await R.saves();
+  if (!tab) tab = saves.length ? 'saved' : 'new';
+  const lan = !solo;
+  const lanRows = lan ? `<div class="wlan"><b>Definições da LAN</b>
+      <div class="row"><label>Palavra-passe</label><input id="wpass" type="text" placeholder="(opcional — só entra quem a souber)" value="${esc(store.get('lanpass', ''))}"></div>
+      <div class="row"><label>Jogadores</label><div class="seg" id="wmax">${[2, 3, 4].map(n => `<button data-v="${n}" class="${n === store.get('lanmax', 4) ? 'on' : ''}">${n}</button>`).join('')}</div></div></div>` : '';
   show(`<h2>${solo ? 'Jogar a solo' : 'Criar jogo na LAN'}</h2>
-    <div class="row"><label>Mundo</label><select id="wsel"><option value="">— Novo mundo —</option>${saves.map(s => `<option value="${esc(s.file)}">${esc(s.name)} · noite ${s.night}${s.victory ? ' · ★' : ''} · ${new Date(s.savedAt).toLocaleString('pt-PT')}</option>`).join('')}</select></div>
-    <div id="newopts">
-      <div class="row"><label>Nome do mundo</label><input id="wname" type="text" maxlength="24" value="${solo ? 'O meu mundo' : 'Mundo de ' + esc(store.get('name', ''))}"></div>
-      <div class="row"><label>Seed</label><input id="wseed" type="text" placeholder="aleatória"></div>
-      <div class="row"><label>Fogo amigo</label><input id="wff" type="checkbox"> <span class="dim small">desligado por defeito</span></div>
-      <div class="row"><label>Hardcore</label><input id="whc" type="checkbox"> <span class="dim small">a morte apaga o mundo</span></div>
-    </div>
-    ${solo ? '' : `<div class="row"><label>Palavra-passe</label><input id="wpass" type="text" placeholder="(opcional)"></div>
-    <div class="row"><label>Jogadores</label><select id="wmax"><option>2</option><option>3</option><option selected>4</option></select></div>`}
-    <div class="err" id="err"></div>
-    <div class="actions"><button id="back">Voltar</button>${saves.length ? '<button class="danger" id="del">Apagar mundo</button>' : ''}<button class="pri" id="go">${solo ? 'Jogar' : 'Criar e entrar'}</button></div>`);
-  const sel = $('#wsel');
-  sel.onchange = () => { $('#newopts').style.display = sel.value ? 'none' : 'block'; if (!sel.value) $('#wname').focus(); };
-  $('#wname').focus(); $('#wname').select();
+    <div class="wtabs"><button data-t="saved" class="${tab === 'saved' ? 'on' : ''}">Mundos guardados <span class="cnt">${saves.length}</span></button><button data-t="new" class="${tab === 'new' ? 'on' : ''}">＋ Novo mundo</button></div>
+    <div id="wbody"></div>${lanRows}<div class="err" id="err"></div>
+    <div class="actions"><button id="back">Voltar</button>${tab === 'new' ? `<button class="pri" id="go">${solo ? 'Criar e jogar' : 'Criar e abrir à LAN'}</button>` : ''}</div>`, 'wide');
+  document.querySelectorAll('.wtabs button').forEach(b => b.onclick = () => createMenu(solo, b.dataset.t));
   $('#back').onclick = () => mainMenu();
-  if ($('#del')) $('#del').onclick = async () => { if (!sel.value) return; if (!(await ask('Apagar este mundo para sempre?', 'Apagar'))) return; await R.deleteSave(sel.value); createMenu(solo); };
-  $('#go').onclick = async () => {
-    $('#err').textContent = 'A criar o mundo…';
-    const name = $('#wname').value.trim() || 'Mundo';
-    const res = await R.host({
-      solo, file: sel.value || null, name, seed: $('#wseed').value.trim() || String(Math.floor(Math.random() * 1e9)),
-      friendlyFire: $('#wff').checked, hardcore: $('#whc').checked, password: solo ? '' : $('#wpass').value, maxPlayers: solo ? 1 : +$('#wmax').value,
-    });
+  if (lan) {
+    $('#wmax').querySelectorAll('button').forEach(b => b.onclick = () => { $('#wmax').querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on'); store.set('lanmax', +b.dataset.v); });
+    $('#wpass').addEventListener('input', () => store.set('lanpass', $('#wpass').value));
+  }
+  const lanOpts = () => lan ? { password: $('#wpass').value, maxPlayers: +($('#wmax .on')?.dataset.v || 4) } : { password: '', maxPlayers: 1 };
+  const start = async (o) => {
+    $('#err').textContent = 'A preparar o mundo…';
+    const res = await R.host({ solo, ...lanOpts(), ...o });
     if (!res.ok) { $('#err').textContent = res.error; return; }
-    connect(`ws://127.0.0.1:${res.port}`, store.get('name', 'Sobrevivente'), solo ? '' : $('#wpass').value, { host: true, ips: res.ips, port: res.port, solo });
+    connect(`ws://127.0.0.1:${res.port}`, store.get('name', 'Sobrevivente'), lanOpts().password, { host: true, ips: res.ips, port: res.port, solo });
   };
+  const body = $('#wbody');
+
+  if (tab === 'saved') {
+    if (!saves.length) { body.innerHTML = `<div class="wempty">Ainda não tens mundos guardados.<br><button class="pri" id="mk">＋ Criar o primeiro mundo</button></div>`; $('#mk').onclick = () => createMenu(solo, 'new'); return; }
+    body.innerHTML = `<div class="wlist">${saves.map((w, i) => `
+      <div class="wcard" data-i="${i}">
+        <canvas width="64" height="64" class="wmini"></canvas>
+        <div class="winfo"><b>${esc(w.name)}</b>${w.victory ? ' <span class="wtag gold">★ Vitória</span>' : ''}
+          <div class="wmeta">Noite ${w.night} · ${esc(DIFF_NAME[w.difficulty] || 'Normal')}${w.hardcore ? ' · <span class="wtag red">Hardcore</span>' : ''}${w.friendlyFire ? ' · Fogo amigo' : ''} · ${ago(w.savedAt)}</div>
+          <div class="wmeta dim">Missões ${w.quests}/25 · Conquistas ${w.ach}/36${w.players.length ? ' · ' + esc(w.players.slice(0, 4).join(', ')) : ''}</div></div>
+        <div class="wact"><button class="pri play">Jogar</button><button class="danger del" title="Apagar mundo">Apagar</button></div>
+      </div>`).join('')}</div>`;
+    body.querySelectorAll('.wcard').forEach(card => {
+      const w = saves[+card.dataset.i];
+      if (w.seed != null) setTimeout(() => drawPreview(card.querySelector('canvas'), String(w.seed), false), 0);
+      card.querySelector('.play').onclick = () => start({ file: w.file, name: w.name });
+      card.querySelector('.del').onclick = async () => { if (await ask(`Apagar «${w.name}» para sempre? Não dá para desfazer.`, 'Apagar')) { await R.deleteSave(w.file); createMenu(solo, 'saved'); } };
+      card.ondblclick = () => start({ file: w.file, name: w.name });
+    });
+    return;
+  }
+
+  // ---- novo mundo ----
+  const randSeed = () => String(Math.floor(Math.random() * 1e9));
+  let diff = store.get('lastdiff', 'normal'), hardcore = false;
+  body.innerHTML = `<div class="wnew">
+    <div class="wform">
+      <div class="row"><label>Nome do mundo</label><input id="wname" type="text" maxlength="24" value="${solo ? 'O meu mundo' : 'Mundo de ' + esc(store.get('name', ''))}"></div>
+      <div class="row"><label>Seed</label><input id="wseed" type="text" maxlength="24" value="${randSeed()}"><button class="small" id="dice" title="Seed aleatória">Aleatória</button></div>
+      <div class="lbl">Dificuldade</div>
+      <div class="cards3" id="wdiff">${DIFFS.map(d => `<button data-v="${d.id}" class="${d.id === diff ? 'on' : ''}"><b>${d.name}</b><span>${d.d}</span></button>`).join('')}</div>
+      <div class="lbl">Modo</div>
+      <div class="cards2" id="wmode"><button data-v="0" class="on"><b>Normal</b><span>Ao morrer, deixas uma mochila e renasces na cama.</span></button><button data-v="1"><b>Hardcore</b><span>Uma só vida: a morte apaga o mundo.</span></button></div>
+      <label class="toggle"><input type="checkbox" id="wff"><span></span> Fogo amigo <small class="dim">(os jogadores podem ferir-se uns aos outros)</small></label>
+    </div>
+    <div class="wprev"><canvas id="wmap" width="220" height="220"></canvas>
+      <div class="legend"><span><i style="background:#e8a040"></i>Início</span><span><i style="background:#9cd040"></i>Cratera</span><span><i style="background:#2f5a26"></i>Floresta</span><span><i style="background:#7a8440"></i>Planície</span><span><i style="background:#86857f"></i>Montanha</span><span><i style="background:#5c5c66"></i>Cidade</span><span><i style="background:#4e4c2c"></i>Pântano</span><span><i style="background:#2f5f8a"></i>Água</span></div>
+      <div class="dim small" style="text-align:center">A mesma seed gera sempre o mesmo mapa.</div></div>
+  </div>`;
+  let t = null; const redraw = () => { clearTimeout(t); t = setTimeout(() => drawPreview($('#wmap'), $('#wseed').value.trim() || '0'), 120); };
+  redraw();
+  $('#wseed').addEventListener('input', redraw);
+  $('#dice').onclick = () => { $('#wseed').value = randSeed(); redraw(); };
+  $('#wdiff').querySelectorAll('button').forEach(b => b.onclick = () => { $('#wdiff').querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on'); diff = b.dataset.v; store.set('lastdiff', diff); });
+  $('#wmode').querySelectorAll('button').forEach(b => b.onclick = () => { $('#wmode').querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on'); hardcore = b.dataset.v === '1'; });
+  $('#wname').focus(); $('#wname').select();
+  $('#go').onclick = () => start({
+    file: null, name: $('#wname').value.trim() || 'Mundo', seed: $('#wseed').value.trim() || randSeed(),
+    difficulty: diff, hardcore, friendlyFire: $('#wff').checked,
+  });
 }
 
 function joinMenu() {

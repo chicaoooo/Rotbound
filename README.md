@@ -23,10 +23,11 @@ Outras formas:
 | `npm test` | Teste sem ecrã: 2 clientes ligam-se, andam, fazem noite e crafting |
 | `npm run dist` | Cria o instalador (Windows/Linux/macOS) com electron-builder |
 
-Opções do servidor: `--nome`, `--seed`, `--pass`, `--porta` (7777), `--max` (4), `--fogo-amigo`, `--hardcore`, `--sem-lan`, `--sem-gravar`, `--saves <pasta>`.
+Opções do servidor: `--nome`, `--seed`, `--dificuldade facil|normal|dificil`, `--pass`, `--porta` (7777), `--max` (4), `--fogo-amigo`, `--hardcore`, `--sem-lan`, `--sem-gravar`, `--saves <pasta>`.
 
 ### LAN
 - **Criar jogo**: és o anfitrião; o mundo corre e grava no teu computador. O teu IP aparece no menu de pausa (Esc).
+- **Abrir à LAN**: um mundo que começaste a solo pode ser aberto aos amigos a meio do jogo, no menu de pausa (Esc → Abrir à LAN).
 - **Entrar em jogo**: a lista mostra os jogos da rede local (broadcast UDP na porta 7778). Se não aparecer nada, escreve o IP.
 - Amigos sem a app podem entrar pelo navegador: `http://IP-do-anfitrião:7777`.
 - Não é preciso abrir portas no router. Na primeira vez o Windows pode pedir autorização à firewall: aceita para redes privadas.
@@ -68,6 +69,16 @@ client/   Phaser: cena, pixel art gerada, HUD, sons, menus (index.html / main.js
 electron/ janela da app, anfitrião e procura de jogos na LAN
 tools/    testes (test-net.js) e dev:4
 ```
+
+## Atualizações automáticas
+Ao abrir, a app pergunta ao GitHub (`chicaoooo/Rotbound`) qual é o último Release. Se houver uma versão mais recente, o menu mostra um aviso com o botão **Atualizar**, que descarrega o instalador e o abre.
+
+Para publicar uma versão nova:
+1. `npm run versao 0.2.1` (muda a versão no jogo e no instalador).
+2. `npm run instalador` (como administrador) → `dist/Rotbound Setup 0.2.1.exe`.
+3. No GitHub: **Releases → Draft a new release**, tag **`v0.2.1`**, anexa o `Rotbound Setup 0.2.1.exe` e publica.
+
+O repositório tem de ser **público** (com um repositório privado a app não consegue ver os Releases).
 
 ## Fazer o .exe (Windows)
 Num PC com Windows e Node.js instalado, dentro da pasta do projeto:

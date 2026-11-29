@@ -13,4 +13,9 @@ contextBridge.exposeInMainWorld('rotbound', {
   saves: () => ipcRenderer.invoke('saves:list'),
   deleteSave: (f) => ipcRenderer.invoke('saves:delete', f),
   quit: () => ipcRenderer.invoke('app:quit'),
+  version: () => ipcRenderer.invoke('app:version'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  openUpdatePage: () => ipcRenderer.invoke('update:page'),
+  onUpdateProgress: (cb) => ipcRenderer.on('update:progress', (e, f) => cb(f)),
 });

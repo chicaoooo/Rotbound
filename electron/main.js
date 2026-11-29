@@ -1,5 +1,5 @@
 // Processo principal do Electron: janela, servidor de ficheiros local, anfitrião LAN e procura de jogos.
-import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { staticHandler, startServer } from '../server/server.js';
 import { startListener } from '../server/discovery.js';
 import { PORT } from '../shared/constants.js';
+import { checkForUpdate, download, runInstaller } from './updater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let win = null, host = null, listener = null, quitting = false;
@@ -53,7 +54,7 @@ ipcMain.handle('host:start', async (e, o) => {
   if (!file) { file = slug(o.name) + '.json'; let i = 2; while (fs.existsSync(path.join(savesDir(), file))) file = slug(o.name) + '-' + i++ + '.json'; }
   try {
     host = await startServer({
-      name: o.name, seed: o.seed, password: o.password || '', maxPlayers: o.maxPlayers || 4, friendlyFire: !!o.friendlyFire, hardcore: !!o.hardcore,
+      name: o.name, seed: o.seed, password: o.password || '', maxPlayers: o.maxPlayers || 4, friendlyFire: !!o.friendlyFire, hardcore: !!o.hardcore, difficulty: o.difficulty || 'normal',
       savePath: path.join(savesDir(), file), lan: !o.solo, host: o.solo ? '127.0.0.1' : '0.0.0.0', port: o.solo ? 0 : PORT,
       hostName: os.userInfo().username, onClose: () => { host = null; },
     });
@@ -69,12 +70,41 @@ ipcMain.handle('lan:list', () => listener ? listener.list() : []);
 ipcMain.handle('saves:list', () => {
   try {
     return fs.readdirSync(savesDir()).filter(f => f.endsWith('.json')).map(f => {
-      try { const d = JSON.parse(fs.readFileSync(path.join(savesDir(), f), 'utf8')); return { file: f, name: d.name, night: d.night, savedAt: d.savedAt, victory: d.victory }; } catch { return null; }
+      try {
+        const d = JSON.parse(fs.readFileSync(path.join(savesDir(), f), 'utf8'));
+        return { file: f, name: d.name, night: d.night, savedAt: d.savedAt, victory: d.victory, seed: d.seed, players: Object.keys(d.players || {}),
+          difficulty: d.options?.difficulty || 'normal', hardcore: !!d.options?.hardcore, friendlyFire: !!d.options?.friendlyFire, quests: d.quests?.main || 0,
+          ach: Object.keys(d.quests?.ach || {}).length, size: fs.statSync(path.join(savesDir(), f)).size };
+      } catch { return null; }
     }).filter(Boolean).sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
   } catch { return []; }
 });
 ipcMain.handle('saves:delete', (e, f) => { try { fs.unlinkSync(path.join(savesDir(), path.basename(f))); } catch {} return true; });
 ipcMain.handle('app:quit', () => app.quit());
+
+// ---------- atualizador (GitHub Releases) ----------
+const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+const UPDATE_REPO = process.env.ROTBOUND_UPDATE_REPO || pkg.rotbound?.updateRepo;
+let lastUpdate = null;
+ipcMain.handle('update:check', async () => {
+  if (!UPDATE_REPO) return { available: false, current: app.getVersion() };
+  try { lastUpdate = await checkForUpdate(UPDATE_REPO, app.getVersion(), process.env.ROTBOUND_UPDATE_API || undefined); return lastUpdate; }
+  catch (e) { return { available: false, current: app.getVersion(), error: e.message }; }
+});
+ipcMain.handle('update:install', async () => {
+  const u = lastUpdate; if (!u?.available) return { ok: false, error: 'Não há atualização.' };
+  // fora do Windows, ou sem instalador anexado, abre a página do Release
+  if (!u.asset || process.platform !== 'win32') { shell.openExternal(u.url); return { ok: true, opened: true }; }
+  try {
+    const file = await download(u.asset.url, u.asset.name, (f) => win?.webContents.send('update:progress', f));
+    if (host) { const h = host; host = null; await h.close(); }
+    runInstaller(file);
+    setTimeout(() => app.quit(), 600);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('update:page', () => { if (lastUpdate?.url) shell.openExternal(lastUpdate.url); });
+ipcMain.handle('app:version', () => app.getVersion());
 
 app.whenReady().then(() => {
   listener = startListener();
