@@ -1,0 +1,7 @@
+{
+  "cidade": { "chance": 1, "tentativas": 2, "estruturas": [["casa",4],["casa_grande",3],["posto",1.2],["hospital",0.8],["biblioteca",1.2],["oficina",1.4],["bunker",0.5]] },
+  "planicie": { "chance": 0.28, "tentativas": 1, "estruturas": [["quinta",3],["casa",2],["acampamento",0.8],["oficina",0.6]] },
+  "floresta": { "chance": 0.16, "tentativas": 1, "estruturas": [["cabana",4],["casa",1],["acampamento",0.5],["biblioteca",0.3]] },
+  "pantano": { "chance": 0.1, "tentativas": 1, "estruturas": [["cabana",3],["casa",1]] },
+  "montanha": { "chance": 0.16, "tentativas": 1, "estruturas": [["mineiro",4],["bunker",0.7],["cabana",1]] }
+}

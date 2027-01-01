@@ -1,7 +1,9 @@
 // Mundo em grelha: chunks, geração procedural com seed, Podridão e colisões.
-import { CHUNK, CHUNKS, WORLD, CENTER, T, O, OBJECTS, TERRAIN, PLAYER, hash2 } from './constants.js';
+import { CHUNK, CHUNKS, CHUNKS_H, WORLD, WORLD_H, CENTER, T, O, OBJECTS, TERRAIN, PLAYER, SEA_TOP, ROOF_Z, isSea, seaLow, hash2 } from './constants.js';
 import { makeNoise2D, fbm, mulberry32 } from './noise.js';
 import { TEMPLATES, BY_BIOME, CHANCE, transform, CELL, isOutdoor } from './structures.js';
+import { Caves } from './caves.js';
+import { Sea } from './sea.js';
 
 export const chunkKey = (cx, cy) => cx + cy * CHUNKS;
 
@@ -22,7 +24,7 @@ export class BaseWorld {
     this.rot = new Rot(this.seed);
   }
   chunkAt(x, y) {
-    if (x < 0 || y < 0 || x >= WORLD || y >= WORLD) return null;
+    if (x < 0 || y < 0 || x >= WORLD || y >= WORLD_H) return null;
     return this.chunks.get(chunkKey((x / CHUNK) | 0, (y / CHUNK) | 0)) || null;
   }
   getT(x, y) { const c = this.chunkAt(x, y); return c ? c.t[(y % CHUNK) * CHUNK + (x % CHUNK)] : T.VAZIO; }
@@ -39,6 +41,8 @@ export class BaseWorld {
     const i = (y % CHUNK) * CHUNK + (x % CHUNK);
     return !!(TERRAIN[c.t[i]].solid || OBJECTS[c.o[i]].solid);
   }
+  // como solid(), mas a água funda deixa passar: serve para nadar e para os tiros
+  blocked(x, y) { const c = this.chunkAt(x, y); if (!c) return true; const i = (y % CHUNK) * CHUNK + (x % CHUNK); return !!(OBJECTS[c.o[i]].solid || TERRAIN[c.t[i]].solid && c.t[i] !== T.AGUA_FUNDA); }
 }
 
 // ---------- Podridão ----------
@@ -75,8 +79,10 @@ export class Generator {
     this.nMoist = makeNoise2D(this.seed ^ 0x2222);
     this.nUrb = makeNoise2D(this.seed ^ 0x3333);
     this.nDet = makeNoise2D(this.seed ^ 0x4444);
+    this.caves = new Caves(this); this.sea = new Sea(this);
   }
   biome(x, y) {
+    if (y >= WORLD) return isSea(y) ? 'lago' : 'caverna';
     const dx = x - CENTER, dy = y - CENTER;
     const d = Math.sqrt(dx * dx + dy * dy) / CENTER;
     if (d < 0.055) return 'cratera';
@@ -93,6 +99,13 @@ export class Generator {
     return 'planicie';
   }
   generate(cx, cy) {
+    if (cy >= CHUNKS) { const ch = new Chunk(cx, cy); if (cy < CHUNKS * 2) this.caves.generate(ch); else if (cy < CHUNKS_H) this.sea.generate(ch); return ch; }
+    const ch = this.generateBase(cx, cy);
+    this.caves.stampEntrance(ch);
+    return ch;
+  }
+  // superfície sem as entradas de mina
+  generateBase(cx, cy) {
     const ch = new Chunk(cx, cy);
     const s = this.seed;
     const x0 = cx * CHUNK, y0 = cy * CHUNK;
@@ -228,14 +241,24 @@ export function collideMove(world, e, dx, dy, r) {
   }
 }
 
+// Mundo visto por quem está a uma altura z: os objetos baixos deixam de travar quando se está acima deles.
+function above(world, z, sea) { return { solid: (x, y) => world.blocked(x, y) && !(z > 0 && z >= (sea ? seaLow(world.getO(x, y)) : OBJECTS[world.getO(x, y)].low) - 0.06) }; }
+// altura do chão debaixo do jogador (o topo de um objeto baixo, se já estiver acima dele)
+function floorAt(world, p) {
+  let h = 0; const r = PLAYER.r, sea = isSea(p.y);
+  for (let y = Math.floor(p.y - r); y <= Math.floor(p.y + r - 1e-6); y++) for (let x = Math.floor(p.x - r); x <= Math.floor(p.x + r - 1e-6); x++) { const l = sea ? world.getT(x, y) === T.CAMARA ? ROOF_Z : seaLow(world.getO(x, y)) : OBJECTS[world.getO(x, y)].low; if (l && l > h && p.z >= l - 0.06) h = l; }
+  return h;
+}
+
 // Movimento do jogador — usado pelo anfitrião e pela previsão do cliente.
 export function stepPlayer(p, inp, world, dt) {
-  const res = { ran: false, dodged: false, moved: false };
-  if (p.dead || p.lying) return res;
+  const res = { ran: false, dodged: false, moved: false, jumped: false, landed: false };
+  if (p.z == null) { p.z = 0; p.vz = 0; }
+  if (p.dead || p.lying) { p.z = p.vz = 0; return res; }
   let mx = inp.mx || 0, my = inp.my || 0;
   const len = Math.hypot(mx, my);
   if (len > 1) { mx /= len; my /= len; }
-  let vx = 0, vy = 0;
+  let vx = 0, vy = 0; const sea = isSea(p.y), swim = sea || world.getT(Math.floor(p.x), Math.floor(p.y)) === T.AGUA_FUNDA && !p.z; res.swim = swim;
   if (p.mvx == null) { p.mvx = 0; p.mvy = 0; }
   if (p.dodgeT > 0) {
     p.dodgeT -= dt;
@@ -246,14 +269,17 @@ export function stepPlayer(p, inp, world, dt) {
     vx = mx * PLAYER.dodgeSpeed; vy = my * PLAYER.dodgeSpeed; res.dodged = true;
   } else {
     let sp = PLAYER.walk;
-    if (p.downed) sp = 0.9;
+    if (swim) { sp = (inp.run && p.stamina > 1 && len > 0.1 ? (res.ran = true, PLAYER.swimRun) : PLAYER.swim) * (p.fins ? 1.4 : 1); if (p.downed) sp = 0.6; }
+    else if (p.downed) sp = 0.9;
     else if (inp.run && p.stamina > 1 && len > 0.1) { sp = PLAYER.run; res.ran = true; }
     if (p.exhausted && !p.downed) sp *= 0.8;
     const tx = Math.floor(p.x), ty = Math.floor(p.y);
-    const tt = TERRAIN[world.getT(tx, ty)]; if (tt && tt.slow) sp *= tt.slow;
-    const oo = OBJECTS[world.getO(tx, ty)]; if (oo && oo.slow) sp *= oo.slow;
+    if (!p.z && !swim) { // no ar, a lama e o arame não prendem
+      const tt = TERRAIN[world.getT(tx, ty)]; if (tt && tt.slow) sp *= tt.slow;
+      const oo = OBJECTS[world.getO(tx, ty)]; if (oo && oo.slow) sp *= oo.slow;
+    }
     // aceleração/travagem suaves (cerca de 0,1 s até à velocidade máxima)
-    const k = Math.min(1, dt * (len > 0.1 ? 15 : 20));
+    const k = Math.min(1, dt * (swim ? 5 : len > 0.1 ? 15 : 20));
     p.mvx += (mx * sp - p.mvx) * k; p.mvy += (my * sp - p.mvy) * k;
     if (Math.abs(p.mvx) < 0.01) p.mvx = 0; if (Math.abs(p.mvy) < 0.01) p.mvy = 0;
     vx = p.mvx; vy = p.mvy;
@@ -263,12 +289,31 @@ export function stepPlayer(p, inp, world, dt) {
     p.kx *= 0.75; p.ky *= 0.75;
     if (Math.abs(p.kx) < 0.05) p.kx = 0; if (Math.abs(p.ky) < 0.05) p.ky = 0;
   }
-  if (vx || vy) { collideMove(world, p, vx * dt, vy * dt, PLAYER.r); res.moved = true; }
+  if (sea) { // debaixo de água: sobe-se com o salto, ou nadando para onde se olha
+    const up = p.downed ? -0.4 : inp.jump ? 2.8 : inp.mz ? clamp1(inp.mz) * (inp.run ? 3.6 : 2.6) : p.z > 0.05 ? -0.22 : 0;
+    p.vz += (up - p.vz) * Math.min(1, dt * 6); const before = p.z; p.z += p.vz * dt;
+    const f = floorAt(world, { x: p.x, y: p.y, z: before }), top = before < ROOF_Z - 0.1 && world.getT(Math.floor(p.x), Math.floor(p.y)) === T.CAMARA ? 0.7 : SEA_TOP;
+    if (p.z < f) { p.z = f; if (p.vz < 0) p.vz = 0; } if (p.z > top) { p.z = Math.max(top, before - 4 * dt); p.vz = 0; }
+    if (vx || vy) { collideMove(above(world, p.z, true), p, vx * dt, vy * dt, PLAYER.r); res.moved = true; }
+    return res;
+  }
+  // salto
+  if (!swim && inp.jump && !p.downed && !p.vz && p.stamina >= PLAYER.jumpCost && p.z <= floorAt(world, p) + 0.001) { p.vz = PLAYER.jumpV; res.jumped = true; }
+  if (p.vz || p.z) {
+    const before = p.z; p.vz -= PLAYER.gravity * dt; p.z += p.vz * dt;
+    const f = p.vz <= 0 ? floorAt(world, { x: p.x, y: p.y, z: before }) : 0;
+    if (p.vz <= 0 && p.z <= f) { res.landed = before - f > 0.02; p.z = f; p.vz = 0; }
+  }
+  if (vx || vy) { collideMove(above(world, p.z), p, vx * dt, vy * dt, PLAYER.r); res.moved = true; }
   return res;
 }
 
-export function lineOfSight(world, x0, y0, x1, y1) {
+const clamp1 = (v) => v > 1 ? 1 : v < -1 ? -1 : +v || 0;
+
+// water: a água funda não tapa (tiros e cuspo)
+export function lineOfSight(world, x0, y0, x1, y1, water) {
   const d = Math.hypot(x1 - x0, y1 - y0); const steps = Math.ceil(d * 2);
-  for (let i = 1; i < steps; i++) { const t = i / steps; if (world.solid(Math.floor(x0 + (x1 - x0) * t), Math.floor(y0 + (y1 - y0) * t))) return false; }
+  const ex = Math.floor(x1), ey = Math.floor(y1); // o próprio bloco do alvo não tapa (pode estar em cima de um caixote)
+  for (let i = 1; i < steps; i++) { const t = i / steps, x = Math.floor(x0 + (x1 - x0) * t), y = Math.floor(y0 + (y1 - y0) * t); if ((x !== ex || y !== ey) && (water ? world.blocked(x, y) : world.solid(x, y))) return false; }
   return true;
 }

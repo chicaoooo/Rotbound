@@ -1,0 +1,259 @@
+{
+ "type": "tileset",
+ "version": "1.10",
+ "tiledversion": "1.11.0",
+ "name": "rotbound",
+ "tilewidth": 32,
+ "tileheight": 32,
+ "spacing": 0,
+ "margin": 0,
+ "columns": 8,
+ "tilecount": 24,
+ "image": "rotbound.png",
+ "imagewidth": 256,
+ "imageheight": 96,
+ "tiles": [
+  {
+   "id": 0,
+   "type": "Chão interior",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "."
+    }
+   ]
+  },
+  {
+   "id": 1,
+   "type": "Parede velha",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "#"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "Parede de betão",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "B"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "Porta (abertura)",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "d"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "Cerca",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "f"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "Sacos de areia",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "s"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "Caixote (70 %)",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "c"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "Caixote",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "C"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "Estante (85 %)",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "e"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "Cama velha",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "b"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "Mesa",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "t"
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "Armário médico",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "m"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "Caixa militar (80 %)",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "x"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "Bomba de gasolina",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "g"
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "type": "Carro (60 %)",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "k"
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "type": "Tenda",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "T"
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "type": "Cultivo",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "p"
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "type": "Nota (50 %)",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "n"
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "type": "Asfalto",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "a"
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "type": "Rocha",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "r"
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "type": "Ferro",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "o"
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "type": "Carvão",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "v"
+    }
+   ]
+  }
+ ]
+}

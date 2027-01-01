@@ -1,10 +1,17 @@
 // Rotbound — constantes partilhadas entre anfitrião (simulação) e clientes (ecrã).
-export const VERSION = '0.2.0';
+export const VERSION = '0.5.0';
 export const TILE = 32;            // píxeis por bloco
 export const CHUNK = 32;           // blocos por chunk
 export const WORLD = 2048;         // blocos por lado
 export const CHUNKS = WORLD / CHUNK;
 export const CENTER = WORLD / 2;
+// As camadas ficam na mesma grelha, cada uma WORLD blocos abaixo da anterior:
+// 0 = superfície, 1 = subsolo (caves.js), 2 = fundo dos lagos (sea.js)
+export const WORLD_H = WORLD * 3;
+export const CHUNKS_H = CHUNKS * 3;
+export const layerOf = (y) => y < WORLD ? 0 : y < WORLD * 2 ? 1 : 2;
+export const isUnder = (y) => y >= WORLD;      // qualquer camada que não seja a superfície
+export const isSea = (y) => y >= WORLD * 2;    // debaixo de água
 export const TICK_RATE = 20;       // ticks de simulação por segundo
 export const DT = 1 / TICK_RATE;
 export const ACTIVE_CHUNK_RADIUS = 3;
@@ -41,7 +48,8 @@ export function darknessAt(clock) {
 // ---------- Terreno ----------
 export const T = {
   VAZIO: 0, RELVA: 1, FLORESTA: 2, AREIA: 3, AGUA: 4, AGUA_FUNDA: 5, LAMA: 6,
-  ROCHA_CHAO: 7, ASFALTO: 8, SOALHO: 9, TERRA_PODRE: 10, ERVA_SECA: 11, CRATERA: 12, LADRILHO: 13,
+  ROCHA_CHAO: 7, ASFALTO: 8, SOALHO: 9, TERRA_PODRE: 10, ERVA_SECA: 11, CRATERA: 12, LADRILHO: 13, CAVERNA: 14,
+  FUNDO: 15, RUINA: 16, PLACA_PESO: 17, CAMARA: 18,
 };
 export const TERRAIN = {
   [T.VAZIO]: { name: 'Vazio', solid: true, color: '#000' },
@@ -58,6 +66,11 @@ export const TERRAIN = {
   [T.ERVA_SECA]: { name: 'Erva seca', color: '#7d8040' },
   [T.CRATERA]: { name: 'Cratera', color: '#1e2414' },
   [T.LADRILHO]: { name: 'Ladrilho', color: '#8f9599' },
+  [T.CAVERNA]: { name: 'Chão de caverna', color: '#4a4450' },
+  [T.FUNDO]: { name: 'Fundo do lago', color: '#8a8a62' },
+  [T.RUINA]: { name: 'Laje antiga', color: '#6c8480' },
+  [T.PLACA_PESO]: { name: 'Placa de peso', color: '#b49448' },
+  [T.CAMARA]: { name: 'Câmara selada', color: '#4c6468' },
 };
 
 // ---------- Objetos (camada de cima) ----------
@@ -72,6 +85,10 @@ export const O = {
   ARAME: 36, MINA: 37, TORRE: 38, HOLOFOTE: 39, GERADOR: 40, TOCHA: 41, FOGUEIRA: 42, BANCADA: 43,
   FORJA: 44, BANCADA_ARMAS: 45, LABORATORIO: 46, BAU: 47, CAMA: 48, PURIFICADOR: 49,
   PORTA_MADEIRA_ABERTA: 50, PORTA_METAL_ABERTA: 51,
+  ENTRADA_MINA: 52, ESCADA: 53, ROCHA_FUNDA: 54, COGUMELO: 55, CAIXOTE_MINA: 56,
+  ALGAS: 57, CORAL: 58, OSTRA: 59, BOLHAS: 60, CASCO: 61, CAIXOTE_NAUFRAGIO: 62, PAREDE_RUINA: 63, SELO: 64, COFRE_ANTIGO: 65,
+  TABULETA: 66, LUZ_APAGADA: 67, LUZ_ACESA: 68, ESTATUA: 69, ALAVANCA: 70,
+  PILAR_PEIXE: 71, PILAR_LUA: 72, PILAR_SOL: 73, PILAR_ANCORA: 74, PILAR_PEIXE_ON: 75, PILAR_LUA_ON: 76, PILAR_SOL_ON: 77, PILAR_ANCORA_ON: 78,
 };
 
 export const OBJECTS = [];
@@ -91,7 +108,7 @@ def(O.FERRO, { name: 'Minério de ferro', hp: 140, solid: true, tool: 'pick', ti
 def(O.ENXOFRE, { name: 'Enxofre', hp: 100, solid: true, tool: 'pick', tier: 1, drops: [['enxofre', 2, 1]] });
 def(O.CRISTAL, { name: 'Cristal da Podridão', hp: 220, solid: true, tool: 'pick', tier: 2, drops: [['cristal', 1, 1], ['cristal', 1, 0.25]] });
 def(O.CARRO, { name: 'Carro abandonado', hp: 160, solid: true, tool: 'axe', drops: [['sucata', 4, 1], ['combustivel', 1, 0.6], ['componente', 1, 0.2]] });
-def(O.CAIXOTE, { name: 'Caixote', hp: 20, solid: true, loot: 'casa', interact: true });
+def(O.CAIXOTE, { name: 'Caixote', hp: 20, solid: true, loot: 'casa', interact: true, crate: true });
 def(O.PAREDE_VELHA, { name: 'Parede velha', hp: 250, solid: true, tool: 'axe', drops: [['madeira', 2, 1], ['sucata', 1, 0.3]] });
 def(O.CAMA_VELHA, { name: 'Cama velha', hp: 20, solid: true, drops: [['tecido', 3, 1], ['madeira', 2, 1]] });
 def(O.BOMBA_GAS, { name: 'Bomba de gasolina', hp: 60, solid: true, loot: 'posto', interact: true });
@@ -106,6 +123,35 @@ def(O.SACOS, { name: 'Sacos de areia', hp: 120, solid: true, drops: [['tecido', 
 def(O.TENDA, { name: 'Tenda', hp: 20, solid: true, drops: [['tecido', 2, 1], ['corda', 1, 0.5]] });
 def(O.ESTANTE, { name: 'Estante', hp: 60, solid: true, loot: 'estante', interact: true, books: true });
 def(O.PLACA, { name: 'Nota de sobrevivente', hp: 10, solid: false, interact: true, note: true });
+
+// cavernas
+def(O.ENTRADA_MINA, { name: 'Entrada de mina', hp: 1000, tool: 'none', interact: true, passage: 1 });
+def(O.ESCADA, { name: 'Escada para a superfície', hp: 1000, tool: 'none', interact: true, passage: -1, light: 4, lightColor: 0xbfd8ff, natural: true });
+def(O.ROCHA_FUNDA, { name: 'Rocha funda', hp: 90, solid: true, tool: 'pick', tier: 1, drops: [['pedra', 2, 1]] });
+def(O.COGUMELO, { name: 'Cogumelos luminosos', hp: 3, drops: [['cogumelo', 1, 1], ['cogumelo', 1, 0.5]], light: 2.6, lightColor: 0x50d8ff, natural: true });
+def(O.CAIXOTE_MINA, { name: 'Caixote de mineiro', hp: 20, solid: true, loot: 'mina', interact: true, crate: true });
+
+// fundo dos lagos
+def(O.ALGAS, { name: 'Algas', hp: 3, drops: [['alga', 1, 1], ['alga', 1, 0.5], ['fibra', 1, 0.3]] });
+def(O.CORAL, { name: 'Coral luminoso', hp: 30, solid: true, tool: 'pick', tier: 1, drops: [['coral', 1, 1], ['coral', 1, 0.4]], light: 2.4, lightColor: 0xff8ac0, natural: true });
+def(O.OSTRA, { name: 'Ostra gigante', hp: 12, drops: [['ostra', 1, 1], ['perola', 1, 0.35]] });
+def(O.BOLHAS, { name: 'Fenda de ar', hp: 1000, tool: 'none', air: true });
+def(O.CASCO, { name: 'Casco de barco', hp: 200, solid: true, tool: 'axe', drops: [['madeira', 2, 1], ['sucata', 1, 0.4]] });
+def(O.CAIXOTE_NAUFRAGIO, { name: 'Caixote afundado', hp: 20, solid: true, loot: 'naufragio', interact: true, crate: true });
+// ruínas com enigmas (no fundo dos lagos e nas cavernas)
+def(O.PAREDE_RUINA, { name: 'Muralha antiga', hp: 60000, solid: true, tool: 'none', msg: 'Esta pedra não se parte. Tem de haver outra maneira.' });
+def(O.SELO, { name: 'Porta selada', hp: 60000, solid: true, tool: 'none', msg: 'A porta só abre quando o enigma for resolvido.' });
+def(O.COFRE_ANTIGO, { name: 'Cofre antigo', hp: 1000, solid: true, tool: 'none', loot: 'tesouro', interact: true, light: 3, lightColor: 0xffe080, natural: true });
+def(O.TABULETA, { name: 'Tábua gravada', hp: 1000, tool: 'none', interact: true, tablet: true });
+def(O.LUZ_APAGADA, { name: 'Lanterna apagada', hp: 1000, solid: true, tool: 'none', interact: true, lamp: O.LUZ_ACESA });
+def(O.LUZ_ACESA, { name: 'Lanterna acesa', hp: 1000, solid: true, tool: 'none', interact: true, lamp: O.LUZ_APAGADA, light: 4, lightColor: 0x70f0ff, natural: true });
+def(O.ESTATUA, { name: 'Estátua pesada', hp: 1000, solid: true, tool: 'none', interact: true, push: true });
+def(O.ALAVANCA, { name: 'Alavanca antiga', hp: 1000, tool: 'none', interact: true, lever: true });
+export const SYMBOLS = ['o Peixe', 'a Lua', 'o Sol', 'a Âncora'];
+for (let i = 0; i < 4; i++) {
+  def(O.PILAR_PEIXE + i, { name: 'Pilar: ' + SYMBOLS[i].slice(2), hp: 1000, solid: true, tool: 'none', interact: true, seal: i });
+  def(O.PILAR_PEIXE_ON + i, { name: 'Pilar aceso: ' + SYMBOLS[i].slice(2), hp: 1000, solid: true, tool: 'none', light: 3.5, lightColor: 0xffd070, natural: true });
+}
 
 def(O.PAREDE_MADEIRA, { name: 'Parede de madeira', hp: 150, solid: true, built: true, item: 'parede_madeira', repair: 'madeira' });
 def(O.PORTA_MADEIRA, { name: 'Porta de madeira', hp: 120, solid: true, built: true, item: 'porta_madeira', door: O.PORTA_MADEIRA_ABERTA, repair: 'madeira', interact: true });
@@ -130,6 +176,17 @@ def(O.BAU, { name: 'Baú', hp: 150, solid: true, built: true, item: 'bau', chest
 def(O.CAMA, { name: 'Cama', hp: 120, solid: false, built: true, item: 'cama', bed: true, interact: true, repair: 'madeira' });
 def(O.PURIFICADOR, { name: 'Purificador', hp: 1500, solid: true, built: true, item: 'purificador', purifier: true, interact: true, light: 8, lightColor: 0x60ffb0, repair: 'lingote' });
 
+// objetos baixos: dá para saltar por cima e ficar em cima deles (altura em blocos)
+for (const [o, h] of [[O.CERCA, 1], [O.MESA, 0.86], [O.SACOS, 0.95], [O.CAIXOTE, 0.9], [O.CAIXOTE_MINA, 0.9], [O.CAIXA_MILITAR, 0.9], [O.CAMA_VELHA, 0.55], [O.TENDA, 1], [O.CARRO, 1.1], [O.BAU, 0.74], [O.BANCADA, 0.9], [O.CAIXOTE_NAUFRAGIO, 0.9]]) OBJECTS[o].low = h;
+
+// debaixo de água nada-se por cima das coisas: altura de cada objeto (a rocha vai até à superfície)
+const FULL_ROCK = new Set([O.ROCHA_FUNDA, O.CARVAO, O.FERRO, O.ENXOFRE, O.CRISTAL]);
+export const seaLow = (o) => { const d = OBJECTS[o]; if (!d.solid || FULL_ROCK.has(o)) return undefined; return d.low ?? (d.built || o === O.CASCO || o === O.PAREDE_RUINA || o === O.SELO ? 2.6 : 1.3); };
+export const SEA_TOP = 5.2;        // altura a que se chega à superfície
+export const ROOF_Z = 2.6;         // topo do telhado das câmaras seladas
+// segundos de ar sem equipamento, e quanto cada peça acrescenta
+export const AIR = 35;
+
 export const STATIONS = {
   maos: { name: 'Mãos' },
   bancada: { name: 'Bancada de Trabalho' },
@@ -152,6 +209,8 @@ export const ZT = {
   cuspidor: { id: 4, name: 'Cuspidor', hp: 40, speed: 2.1, dmg: 15, r: 0.34, xp: 20, night: 7, wBreak: 8, ranged: true },
   explosivo: { id: 5, name: 'Explosivo', hp: 50, speed: 2.5, dmg: 60, r: 0.36, xp: 20, night: 10, wBreak: 0, explode: true },
   escavador: { id: 6, name: 'Escavador', hp: 80, speed: 2.1, dmg: 15, r: 0.34, xp: 25, night: 12, wBreak: 12, dig: true },
+  rastejante: { id: 8, name: 'Rastejante', hp: 26, speed: 3.3, dmg: 9, r: 0.3, xp: 14, night: 1, wBreak: 6 }, // só nas cavernas
+  afogado: { id: 9, name: 'Afogado', hp: 45, speed: 2.5, dmg: 12, r: 0.34, xp: 18, night: 1, wBreak: 6 }, // só no fundo dos lagos
   rei: { id: 7, name: 'Rei da Podridão', hp: 3000, speed: 1.4, dmg: 50, r: 0.9, xp: 1000, night: 21, wBreak: 80, boss: true },
 };
 export const ZT_BY_ID = Object.fromEntries(Object.entries(ZT).map(([k, v]) => [v.id, k]));
@@ -160,6 +219,10 @@ export const ANIMALS = {
   coelho: { id: 20, name: 'Coelho', hp: 10, speed: 4.2, r: 0.25, drops: [['carne_crua', 1, 1]] },
   veado: { id: 21, name: 'Veado', hp: 35, speed: 4.6, r: 0.4, drops: [['carne_crua', 3, 1], ['tecido', 1, 0.4]] },
   javali: { id: 22, name: 'Javali', hp: 50, speed: 3.4, r: 0.4, dmg: 12, aggressive: true, drops: [['carne_crua', 3, 1]] },
+  perca: { id: 23, name: 'Perca', hp: 6, speed: 3.6, r: 0.2, fish: true, drops: [['peixe_perca', 1, 1]] },
+  carpa: { id: 24, name: 'Carpa', hp: 12, speed: 2.8, r: 0.28, fish: true, drops: [['peixe_carpa', 1, 1]] },
+  medusa: { id: 25, name: 'Medusa', hp: 14, speed: 0.9, r: 0.35, fish: true, sting: 9, drops: [['gelatina', 1, 1]] },
+  lucio: { id: 26, name: 'Lúcio gigante', hp: 120, speed: 4.3, r: 0.5, fish: true, dmg: 20, aggressive: true, hunter: 9, drops: [['peixe_lucio', 2, 1], ['perola', 1, 0.5]] },
 };
 export const ANIMAL_BY_ID = Object.fromEntries(Object.entries(ANIMALS).map(([k, v]) => [v.id, k]));
 
@@ -167,7 +230,7 @@ export const ANIMAL_BY_ID = Object.fromEntries(Object.entries(ANIMALS).map(([k, 
 export const PROJ = { acido: 40, molotov: 41, flecha: 42, fogo: 43 };
 
 export const PLAYER = {
-  r: 0.32, walk: 4.6, run: 7.0, dodgeSpeed: 12, dodgeTime: 0.25, dodgeCost: 20,
+  r: 0.32, walk: 4.6, run: 7.0, dodgeSpeed: 12, dodgeTime: 0.25, dodgeCost: 20, swim: 3.1, swimRun: 4.5, jumpV: 7.1, gravity: 20, jumpCost: 6,
   reach: 2.3, placeReach: 5.5,
 };
 export const PLAYER_COLORS = [0x4fa3ff, 0xffc93c, 0xff6b9a, 0x7dff8a];

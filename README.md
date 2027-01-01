@@ -1,15 +1,15 @@
-# Rotbound — Preso à Podridão (v0.1)
+# Rotbound — Preso à Podridão (v0.5)
 
-Sobrevivência cooperativa top-down com zombies, construção e crafting, para 1 a 4 jogadores em LAN.
-Feito em JavaScript com **Phaser 3** (ecrã) e **Electron** (app de PC + rede local), como pede o documento de design.
+Sobrevivência cooperativa em 3D, na primeira pessoa, com zombies, construção e crafting, para 1 a 4 jogadores em LAN ou pela internet.
+Feito em JavaScript com **three.js** (3D), **Phaser 3** (vista de cima) e **Electron** (app de PC + rede local), como pede o documento de design.
 
 ## Como jogar
 
-Precisas do [Node.js](https://nodejs.org) 20 ou mais recente.
+Precisas do [Node.js](https://nodejs.org) 22.12 ou mais recente. O primeiro `npm start` descarrega o Electron e demora um pouco mais.
 
 ```bash
 npm install
-npm start            # abre a app (Jogar a solo / Criar jogo / Entrar em jogo)
+npm start            # abre a app (Jogar / Entrar num jogo / Configurações)
 ```
 
 Outras formas:
@@ -20,22 +20,52 @@ Outras formas:
 | `npm run dev` | O mesmo e abre o navegador |
 | `npm run dev:4 -- 3` | Abre 3 janelas do jogo ligadas a um anfitrião local (testes de multijogador) |
 | `ROTBOUND_LAG=120 npm run dev:4` | Igual, a simular 120 ms de atraso de rede |
-| `npm test` | Teste sem ecrã: 2 clientes ligam-se, andam, fazem noite e crafting |
+| `npm test` | Testes sem ecrã: cavernas, trocas, mapa gravado, voz, internet (com um router a fingir) e uma partida com 2 clientes |
 | `npm run dist` | Cria o instalador (Windows/Linux/macOS) com electron-builder |
 
 Opções do servidor: `--nome`, `--seed`, `--dificuldade facil|normal|dificil`, `--pass`, `--porta` (7777), `--max` (4), `--fogo-amigo`, `--hardcore`, `--sem-lan`, `--sem-gravar`, `--saves <pasta>`.
 
 ### LAN
-- **Criar jogo**: és o anfitrião; o mundo corre e grava no teu computador. O teu IP aparece no menu de pausa (Esc).
-- **Abrir à LAN**: um mundo que começaste a solo pode ser aberto aos amigos a meio do jogo, no menu de pausa (Esc → Abrir à LAN).
-- **Entrar em jogo**: a lista mostra os jogos da rede local (broadcast UDP na porta 7778). Se não aparecer nada, escreve o IP.
+- **Jogar**: escolhe ou cria um mundo. Em *Quem pode entrar*, escolhe *Amigos na rede local*. O mundo corre e grava no teu computador.
+- **Convidar amigos**: no menu de pausa (Esc) vês o teu endereço, ou abres à rede local um mundo que começaste só para ti.
+- **Entrar num jogo**: a lista mostra os jogos da rede local (broadcast UDP na porta 7778). Se não aparecer nada, escreve o endereço.
 - Amigos sem a app podem entrar pelo navegador: `http://IP-do-anfitrião:7777`.
-- Não é preciso abrir portas no router. Na primeira vez o Windows pode pedir autorização à firewall: aceita para redes privadas.
+- Em LAN não é preciso abrir portas no router. Na primeira vez o Windows pode pedir autorização à firewall: aceita para redes privadas.
+
+### Internet
+O mundo continua a correr no teu computador: quando fechas o jogo, fecha para todos.
+
+1. No menu de pausa (Esc), em **Convidar amigos**, escreve uma palavra-passe (pelo menos 4 caracteres) e carrega em **Abrir à internet**.
+2. O jogo pede ao router para abrir a porta (UPnP) e mostra o endereço, por exemplo `85.1.2.3:7777`. Envia-o aos amigos com a palavra-passe.
+3. Eles escrevem-no em **Entrar num jogo**, ou abrem `http://85.1.2.3:7777` no navegador.
+
+Ao sair do mundo, a porta do router volta a fechar-se. Se o jogo disser que não conseguiu:
+- **UPnP desligado**: liga-o no router ou encaminha à mão a porta TCP 7777 para o teu computador.
+- **O teu operador partilha o IP (CGNAT)**: abrir portas não resolve. Usem o Radmin VPN ou o Tailscale e entrem com o IP que ele vos der, como se fosse LAN.
+
+A ligação não é cifrada (nem o chat, nem a voz, nem a palavra-passe): não uses uma palavra-passe que tenhas noutro sítio e joga só com pessoas de confiança.
+
+### Chat de voz
+Mantém **F** para falar; todos os jogadores do mundo ouvem, como num rádio. Em Configurações → Som e voz escolhes *Premir para falar*, *Sempre ligado* ou *Desligado*, e o volume das vozes. Quem entra pelo navegador, por `http://`, ouve mas não consegue falar, porque o navegador só dá o microfone a páginas seguras: para falar é preciso a app.
 
 ### Controlos
-WASD mover · Shift correr · Espaço esquivar · Rato apontar · Clique esq. atacar/usar/comer · Clique dir. colocar bloco · E interagir (manter = reanimar) · R recarregar · 1–8 / roda barra rápida · B construção · Tab inventário/crafting/habilidades · M mapa · Q largar · G dar a um companheiro · Enter chat · botão do meio ping · Z/X/C emotes · V Grito de Guerra · J missões · Ctrl + roda (ou +/−) zoom · F11 ecrã inteiro.
+Rato olhar · WASD andar · Shift correr · Espaço saltar · C esquivar · Clique esq. atacar/usar/comer · Clique dir. colocar bloco · E interagir (manter = reanimar) · R recarregar · 1–8 / roda barra rápida · B construção · Tab inventário/crafting/habilidades · M mapa · Q largar · G dar a um companheiro · T trocar com um companheiro · F falar (voz) · Enter chat · botão do meio marca um ponto · Z/X/N avisos rápidos · V Grito de Guerra · J missões · Esc pausa (solta o rato) · F11 ecrã inteiro.
 
-Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`, `/tp x y`, `/centro`, `/zombie tipo n`, `/xp n`, `/guardar`, `/ajuda`.
+As teclas mudam-se em **Configurações → Teclas**.
+
+### Debaixo de água e pesca
+- **Nadar e mergulhar**: na água funda nadas à superfície. **E** mergulha até ao fundo do lago; lá em baixo nadas para onde olhas e **Espaço** sobe. Ao chegares ao cimo, voltas à superfície.
+- **Ar**: sem equipamento tens cerca de 35 segundos. A máscara deixa ver mais longe, as garrafas dão mais ar e as barbatanas nadam mais depressa. As fendas com bolhas enchem o ar.
+- **Ruínas e naufrágios**: os naufrágios têm caixotes; as ruínas têm um enigma (lanternas, estátuas ou símbolos) que abre a câmara do tesouro. Há santuários iguais em algumas grutas.
+- **Pescar**: com uma cana na mão, clica para lançar. Quando a boia mergulhar, clica outra vez. O isco e as canas melhores encurtam a espera e trazem peixes mais raros.
+
+### Do 3D ao mapa
+Afasta o zoom com **Ctrl + roda** ou **−**: a câmara sobe da primeira pessoa para a vista 2D, onde também se joga, e continuando a afastar chega ao mapa do mundo. Aproximar (**+**) faz o caminho inverso. **M** vai direto ao mapa e volta. Em Configurações → Jogo, a roda sozinha também pode fazer o zoom.
+
+### Configurações
+No menu principal e na pausa: **Jogo** (sensibilidade, roda, balanço, tremor, bússola, minimapa, tamanho da interface), **Vídeo** (qualidade, sombras, erva, distância de visão, resolução, campo de visão, brilho, ecrã inteiro), **Som e voz** e **Teclas**. Se o jogo estiver lento, começa por Vídeo → Qualidade → Baixa.
+
+Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`, `/tp x y`, `/centro`, `/mina`, `/lago`, `/zombie tipo n`, `/xp n`, `/guardar`, `/ajuda`.
 
 ## O que está feito (por secção do documento)
 
@@ -43,40 +73,53 @@ Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`,
 - **3. Dia e noite** — 18 min (1+10+1+6), aviso no crepúsculo, hordas fora da luz (≥20 blocos), Lua de Sangue de 7 em 7, chefe na noite 21, escala de vida/velocidade por noite, dormir salta a noite se todos estiverem deitados.
 - **4–5. Jogador e combate** — vida, fome, estamina, infeção (visão turva acima de 50, transformação a 100); arcos de ataque, knockback, atordoamento, críticos; armas de distância com dispersão, ruído, recarga e munição; molotov; durabilidade e reparação.
 - **6. Zombies** — Errante, Corredor, Brutamontes, Cuspidor, Explosivo, Escavador e Rei da Podridão (invoca, espalha Podridão, fase de raiva); elites a partir da noite 15; flow field (Dijkstra) que escolhe o ponto mais fraco da base.
-- **Estruturas** — plantas desenhadas com várias divisões e portas interiores, rodadas e espelhadas ao acaso: casas com quintal, casas grandes, quintas com celeiro e cultivos, postos de gasolina, hospitais, bibliotecas, oficinas, bunkers de betão, acampamentos militares, cabanas e cabanas de mineiro.
-- **7–8. Mapa e recursos** — 2048×2048 blocos em chunks de 32, gerado por seed (altitude, humidade, distância à cratera); floresta, planície, montanhas, pântano, cidade, cratera; casas, hospitais, postos, bunkers, quintas e cabanas com saque; notas de sobreviventes; animais; minimapa e mapa com marcadores.
+- **Estruturas** — plantas desenhadas no Tiled, com várias divisões e portas interiores, rodadas e espelhadas ao acaso: casas com quintal, casas grandes, quintas com celeiro e cultivos, postos de gasolina, hospitais, bibliotecas, oficinas, bunkers de betão, acampamentos militares, cabanas e cabanas de mineiro.
+- **7–8. Mapa e recursos** — 2048×2048 blocos em chunks de 32, gerado por seed (altitude, humidade, distância à cratera); floresta, planície, montanhas, pântano, cidade, cratera; casas, hospitais, postos, bunkers, quintas e cabanas com saque; notas de sobreviventes; animais; minimapa e mapa com marcadores; o mapa revelado de cada jogador fica gravado com o mundo.
+- **Cavernas** — segunda profundidade por baixo de todo o mapa. As entradas de mina ficam nas montanhas (E para descer, E na escada para subir). Lá em baixo é sempre escuro: túneis e galerias com mais minério, cogumelos, caixotes de mineiro e o Rastejante, um morto-vivo só das cavernas. Os mundos antigos também as têm.
+- **Fundo dos lagos** — terceira profundidade: algas, corais, ostras, naufrágios e ruínas com enigmas, percas, carpas, medusas, lúcios gigantes e Afogados. Equipamento de mergulho, tridente e espingarda de arpões.
+- **Pesca** — três canas, isco e oito peixes para apanhar e cozinhar.
+- **Trocas** — T junto de um companheiro abre a janela de troca: cada um põe até 8 itens e a troca só se faz quando os dois confirmam a mesma oferta.
 - **Livros e receitas** — quase todas as receitas das bancadas começam bloqueadas; os livros (Carpintaria, Metalurgia, Manual de Armas, Química) estão nas estantes de casas, quintas, cabanas, oficinas, bibliotecas, hospitais e bunkers. Cada livro ensina uma receita a todo o grupo. A bancada seguinte só se pode fazer depois de aprender todas as receitas da atual.
 - **Missões** — canto superior direito (J esconde): 25 missões principais em cadeia, do primeiro machado até purificar o Coração, e 2 missões diárias que mudam a cada amanhecer. São do grupo: recompensas para todos.
-- **Conquistas** — separador Conquistas (Tab): 36 conquistas do grupo em 5 categorias, com progresso e aviso quando se desbloqueiam.
+- **Conquistas** — separador Conquistas (Tab): 47 conquistas do grupo em 5 categorias, com progresso e aviso quando se desbloqueiam.
 - **9–10. Crafting e construção** — todas as receitas das 5 estações + fogueira (em `shared/data/recipes.json`), modo de construção com pré-visualização, recolher blocos, martelo, armadilhas, minas, torres automáticas (balas de um baú encostado), geradores, holofotes, luz real à noite.
 - **11. Progressão** — XP, níveis e as 20 habilidades das 4 árvores.
 - **12. Podridão e vitória** — a Podridão cresce todas as noites, infeta, apodrece paredes; Purificador limpa 30 blocos; levá-lo ao Coração da Podridão inicia o cerco final de 3 min → vitória e modo livre.
 - **13. Morte e gravação** — mochila no local da morte (marcada no mapa), renascer na cama, Hardcore; gravação automática ao amanhecer e ao sair (seed + chunks alterados, em JSON).
 
 ## Ainda não feito (próximas fases)
-- Cavernas (segunda profundidade) e entradas de mina.
-- Janela de troca entre jogadores (por agora: largar itens com Q ou dar com G).
-- Arte e sons finais: tudo é desenhado e sintetizado por código.
-- O mapa revelado não fica gravado entre sessões.
-- Estruturas desenhadas no Tiled (por agora são geradas por código).
-- Online pela internet, servidor dedicado e chat de voz (fora do âmbito, secção 2).
+- Servidor dedicado (um servidor sempre ligado, sem o computador do anfitrião).
+- Arte desenhada à mão e sons gravados: os modelos 3D, as texturas e os sons são gerados por código.
+- O mundo é plano: dá para saltar e subir para cima de objetos baixos, mas não há andares nem blocos empilhados.
 
 ## Estrutura
 ```
 shared/   regras partilhadas: constantes, mundo/geração, colisões, itens e receitas (JSON), habilidades
 server/   simulação do anfitrião (game.js), flow field, rede (server.js), LAN (discovery.js), servidor de terminal (cli.js)
-client/   Phaser: cena, pixel art gerada, HUD, sons, menus (index.html / main.js)
+client/   o jogo no ecrã:
+          main.js ligação e teclado · menus.js menus e configurações · settings.js opções e teclas · menubg.js fundo dos menus
+          view3d.js o 3D · models.js modelos · scene.js previsão, entrada, vista 2D e zoom · overlay.js mira, bússola e nomes
+          hud.js barras, inventário e mapa · art.js pixel art · audio.js sons · voice.js voz · fonts/ Barlow (licença OFL)
 electron/ janela da app, anfitrião e procura de jogos na LAN
-tools/    testes (test-net.js) e dev:4
+tools/    testes (test-regras.js, test-net.js) e dev:4
 ```
+
+## Desenhar estruturas no Tiled
+Os mapas estão em `shared/data/estruturas/` e abrem no [Tiled](https://www.mapeditor.org) (gratuito).
+
+- **Mudar uma estrutura**: abre o `.tmj`, desenha e grava. Aparece nas zonas do mundo ainda por gerar ou sem alterações; para veres tudo, cria um mundo novo.
+- **Estrutura nova**: duplica um `.tmj`, desenha (máximo 30 × 30 blocos, uma só camada) e junta o nome e o peso ao bioma certo em `biomas.json`, por exemplo `["minha_casa", 2]`.
+- Cada bloco tem o nome no Tiled. Uma célula vazia limpa árvores e pedras e mantém o terreno. As propriedades do mapa `chao` e `campo` escolhem o terreno do interior e dos cultivos.
+- O jogo roda e espelha as plantas ao acaso. Se um mapa tiver um erro, o jogo diz qual é ao abrir o mundo.
+- Mudar as estruturas muda o que a mesma seed gera: todos jogam com as do anfitrião.
 
 ## Atualizações automáticas
 Ao abrir, a app pergunta ao GitHub (`chicaoooo/Rotbound`) qual é o último Release. Se houver uma versão mais recente, o menu mostra um aviso com o botão **Atualizar**, que descarrega o instalador e o abre.
 
 Para publicar uma versão nova:
-1. `npm run versao 0.2.1` (muda a versão no jogo e no instalador).
-2. `npm run instalador` (como administrador) → `dist/Rotbound Setup 0.2.1.exe`.
-3. No GitHub: **Releases → Draft a new release**, tag **`v0.2.1`**, anexa o `Rotbound Setup 0.2.1.exe` e publica.
+1. `npm run versao 0.5.0` (muda a versão no jogo e no instalador).
+2. `npm run instalador` (como administrador) → `dist/Rotbound Setup 0.5.0.exe`.
+3. No GitHub: **Releases → Draft a new release**, tag **`v0.5.0`**, anexa o `Rotbound Setup 0.5.0.exe` e publica.
 
 O repositório tem de ser **público** (com um repositório privado a app não consegue ver os Releases).
 
@@ -84,6 +127,6 @@ O repositório tem de ser **público** (com um repositório privado a app não c
 Num PC com Windows e Node.js instalado, dentro da pasta do projeto:
 ```bash
 npm install
-npm run exe          # dist/Rotbound-0.1.0-portatil.exe  (um só ficheiro, não instala nada)
-npm run instalador   # dist/Rotbound Setup 0.1.0.exe       (instalador com atalhos)
+npm run exe          # dist/Rotbound-0.5.0-portatil.exe  (um só ficheiro, não instala nada)
+npm run instalador   # dist/Rotbound Setup 0.5.0.exe       (instalador com atalhos)
 ```

@@ -2,9 +2,10 @@
 // crafting, habilidades, baús, mapa, chat e avisos.
 import { icons } from './art.js';
 import { store } from './store.js';
+import { settings, keys, ACTIONS } from './settings.js';
 import { recipeState, learnable, alwaysOn } from '../shared/recipes.js';
 import { SKILLS, TREES } from '../shared/skills.js';
-import { OBJECTS, TERRAIN, O, T, CHUNK, CHUNKS, WORLD, CENTER, PLAYER_COLORS, PHASES, DAY_LENGTH, phaseAt, STATIONS, SLOT } from '../shared/constants.js';
+import { OBJECTS, TERRAIN, O, T, CHUNK, CHUNKS, WORLD, CENTER, isUnder, layerOf, PLAYER_COLORS, PHASES, DAY_LENGTH, phaseAt, STATIONS, SLOT } from '../shared/constants.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -19,32 +20,37 @@ export class Hud {
     this.craftStation = 'maos'; this.mapZoom = 2; this.markers = [];
     this.markers = store.get('markers_' + game.seed, []) || [];
     this.chunkImgs = new Map();
+    this.mapChunks = new Map(); this.mapAsked = new Set(); this.mapWant = []; this.mapGen = []; this.trade = null; // mapa de outras sessões e troca
     this.buildHotbar();
     this.mini = $('#minimap'); this.miniCtx = this.mini.getContext('2d');
     this.map = $('#mapcanvas'); this.mapCtx = this.map.getContext('2d');
+    $('#chatin').addEventListener('blur', () => { if (document.hasFocus()) this.closeChat(); });
+    $('#pclose').onclick = () => this.closePanel();
     $('#chatin').addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter') { const t = e.target.value.trim(); if (t) this.g.net.send({ t: 'chat', text: t }); e.target.value = ''; this.closeChat(); }
       if (e.key === 'Escape') { e.target.value = ''; this.closeChat(); }
     });
     this.root.addEventListener('contextmenu', e => e.preventDefault());
-    this.map.addEventListener('wheel', (e) => { this.mapZoom = Math.max(0.5, Math.min(6, this.mapZoom * (e.deltaY < 0 ? 1.25 : 0.8))); e.preventDefault(); });
-    this.map.addEventListener('mousedown', (e) => {
-      const r = this.map.getBoundingClientRect(); const me = this.g.me; const z = this.mapZoom;
-      const wx = me.x + (e.clientX - r.left - r.width / 2) / z, wy = me.y + (e.clientY - r.top - r.height / 2) / z;
+    // mapa: arrastar desloca, clique marca, clique direito apaga, botão do meio chama os companheiros
+    const at = (e) => { const r = this.map.getBoundingClientRect(), z = this.mapZoom; return [this.g.me.x + this.panX + (e.clientX - r.left - r.width / 2) / z, this.g.me.y + this.panY + (e.clientY - r.top - r.height / 2) / z]; };
+    this.panX = this.panY = 0; let drag = null;
+    this.map.addEventListener('pointerdown', (e) => {
+      const [wx, wy] = at(e), z = this.mapZoom; e.preventDefault();
       if (e.button === 1) this.g.net.send({ t: 'ping', x: wx, y: wy, kind: 'mapa' });
-      else if (e.button === 2) { this.markers = this.markers.filter(m => Math.hypot(m.x - wx, m.y - wy) > 12 / z); }
-      else if (e.button === 0) this.markers.push({ x: wx, y: wy });
-      store.set('markers_' + this.g.seed, this.markers);
-      e.preventDefault();
+      else if (e.button === 2) { this.markers = this.markers.filter(m => Math.hypot(m.x - wx, m.y - wy) > 12 / z); store.set('markers_' + this.g.seed, this.markers); }
+      else if (e.button === 0) { drag = { x: e.clientX, y: e.clientY, px: this.panX, py: this.panY, moved: false }; this.map.setPointerCapture(e.pointerId); }
     });
+    this.map.addEventListener('pointermove', (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 5) drag.moved = true; if (drag.moved) { this.panX = drag.px - dx / this.mapZoom; this.panY = drag.py - dy / this.mapZoom; this.drawMap(); } });
+    this.map.addEventListener('pointerup', (e) => { if (drag && !drag.moved) { const [x, y] = at(e); this.markers.push({ x, y }); store.set('markers_' + this.g.seed, this.markers); } drag = null; });
+    $('#mapme').onclick = () => { this.panX = this.panY = 0; this.drawMap(); }; $('#mapx').onclick = () => this.g.scene.toFp(); $('#mapin').onclick = () => this.g.scene.zoomStep(1); $('#mapout').onclick = () => this.g.scene.zoomStep(-1);
     this.tip = $('#tip');
     this.cursorInfo = $('#cursorinfo');
     window.addEventListener('mousemove', (e) => { this.mouseX = e.clientX; this.mouseY = e.clientY; this.cursorInfo.style.left = e.clientX + 18 + 'px'; this.cursorInfo.style.top = e.clientY + 14 + 'px'; if (this.tip.style.display === 'block') { this.tip.style.left = Math.min(innerWidth - 260, e.clientX + 16) + 'px'; this.tip.style.top = Math.min(innerHeight - 140, e.clientY + 16) + 'px'; } });
   }
   destroy() { this.root.innerHTML = ''; this.root.style.display = 'none'; }
   get typing() { const a = document.activeElement; return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'); }
-  get blocking() { return !!this.panel || this.mapOpen || this.typing || this.g.paused; }
+  get blocking() { return !!this.panel || this.noteOpen || this.mapOpen || this.typing || this.g.paused; }
 
   // ---------- barra rápida ----------
   buildHotbar() {
@@ -77,7 +83,8 @@ export class Hud {
     if (d.pick) s += `<br>Mina ${d.pick >= 2 ? 'pedra, ferro e cristais' : 'pedra, carvão, ferro e enxofre'}`;
     if (d.kind === 'food') s += `<br>+${d.food} de fome${d.inf > 0 ? ` · <span class="bad">+${d.inf} infeção</span>` : d.inf < 0 ? ` · ${d.inf} infeção` : ''}${d.regen ? ' · regenera vida' : ''}`;
     if (d.kind === 'med') s += `<br>${d.heal ? '+' + d.heal + ' vida ' : ''}${d.inf ? d.inf + ' infeção ' : ''}${d.vaccine ? 'imune à infeção ' + d.vaccine + ' noites' : ''}`;
-    if (d.kind === 'armor') s += `<br>Reduz o dano em ${Math.round(d.red * 100)} %`;
+    if (d.kind === 'armor') s += `<br>${['Cabeça', 'Peito', 'Pernas'][d.slot ?? 1]}${d.red ? ` · reduz o dano em ${Math.round(d.red * 100)} %` : ''}`;
+    if (d.kind === 'rod') s += `<br>Alcance ${d.range} blocos${d.luck ? ` · sorte ${'★'.repeat(d.luck)}` : ''}`;
     if (d.kind === 'place') { const o = OBJECTS[d.obj]; s += `<br>Bloco · vida ${o.hp}<br><span class="dim">Clique direito para colocar (ou B)</span>`; }
     if (d.kind === 'food' || d.kind === 'med' || d.kind === 'book') s += `<br><span class="dim">Clique esquerdo para ${d.kind === 'book' ? 'ler' : 'usar'}</span>`;
     if (d.kind === 'book') { const l = learnable(this.recipes, d.st); const kn = l.filter(r => this.g.unlocked.has(r.id)).length; s += `<br>${esc(STATIONS[d.st].name)}: ${kn}/${l.length} receitas aprendidas`; }
@@ -95,13 +102,35 @@ export class Hud {
   // ---------- painel (Tab) ----------
   togglePanel(tab) {
     if (this.panel && (!tab || this.tab === tab)) return this.closePanel();
-    this.panel = 'inv'; if (tab) this.tab = tab; this.renderPanel(); $('#panel').style.display = 'flex';
+    this.panel = 'inv'; if (tab) this.tab = tab; this.showPanel(); this.renderPanel();
   }
+  showPanel() { $('#panel').style.display = 'grid'; this.g.keys.clear(); this.g.mouseL = false; this.g.unlock(); }
   closePanel() {
+    setTimeout(() => this.g.lock(), 0);
     this.panel = null; this.pick = null; $('#panel').style.display = 'none'; this.tip.style.display = 'none';
     if (this.chest) { this.g.net.send({ t: 'chestClose' }); this.chest = null; }
+    if (this.trade) { this.g.net.send({ t: 'trade', a: 'cancel' }); this.trade = null; }
   }
-  openChest(m) { this.chest = m; this.panel = 'inv'; this.tab = 'inv'; $('#panel').style.display = 'flex'; this.renderPanel(); }
+  openChest(m) { this.chest = m; this.panel = 'inv'; this.tab = 'inv'; this.showPanel(); this.renderPanel(); }
+  openTrade(m) {
+    const fresh = !this.trade; this.trade = m;
+    if (fresh) { this.chest = null; this.pick = null; this.panel = 'inv'; this.tab = 'inv'; if (this.mapOpen) this.g.scene.toFp(); this.showPanel(); }
+    this.renderPanel();
+  }
+  closeTrade() { if (this.trade) { this.trade = null; this.pick = null; if (this.panel) this.renderPanel(); } }
+  renderTrade(body) {
+    const t = this.trade, right = el('div', 'col trade');
+    right.appendChild(el('h3', '', 'A tua oferta' + (t.ok ? ' <span class="good">✓ confirmada</span>' : '')));
+    const a = el('div', 'grid g4' + (t.ok ? ' okd' : '')); t.mine.forEach((it, i) => a.appendChild(this.makeSlot({ c: 't', i }, it))); right.appendChild(a);
+    right.appendChild(el('h3', 'mt', `<span style="color:${colorCss(t.c)}">${esc(t.with)}</span> oferece` + (t.ok2 ? ' <span class="good">✓ confirmado</span>' : '')));
+    const b = el('div', 'grid g4' + (t.ok2 ? ' okd' : ''));
+    t.theirs.forEach((it) => { const s = el('div', 'slot', this.slotHtml(it)); this.hover(s, () => it); b.appendChild(s); }); right.appendChild(b);
+    const act = el('div', 'actions'), no = el('button', '', 'Cancelar'), ok = el('button', 'pri', t.ok ? 'Retirar confirmação' : 'Confirmar troca');
+    no.onclick = () => this.g.net.send({ t: 'trade', a: 'cancel' }); ok.onclick = () => this.g.net.send({ t: 'trade', a: 'ok', on: !t.ok, v: t.v });
+    act.append(no, ok); right.appendChild(act);
+    right.appendChild(el('p', 'dim small', 'Shift+clique põe ou tira um item da oferta. Se alguém mudar a oferta, as duas confirmações são anuladas.'));
+    body.appendChild(right);
+  }
   closeChest() { if (this.chest) { this.chest = null; if (this.panel) this.renderPanel(); } }
   slotClick(ref, e) {
     if (e.button === 0 && e.shiftKey) { this.g.net.send({ t: 'quick', from: ref }); this.pick = null; return this.renderPanel(); }
@@ -114,6 +143,7 @@ export class Hud {
   }
   refItem(ref) {
     if (!this.inv) return null;
+    if (ref.c === 't') return this.trade?.mine[ref.i];
     if (ref.c === 'p') return this.inv.inv[ref.i]; if (ref.c === 'a') return this.inv.armor[ref.i]; if (ref.c === 'c') return this.chest?.slots[ref.i];
     return null;
   }
@@ -128,6 +158,7 @@ export class Hud {
     const p = $('#panel'); if (!this.panel || !this.inv) return;
     const tabs = $('#tabs', p);
     tabs.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.t === this.tab); b.onclick = () => { this.tab = b.dataset.t; this.renderPanel(); }; });
+    $('#ptitle').textContent = this.trade ? 'Troca' : this.chest ? 'Baú' : { inv: 'Inventário', craft: 'Crafting', skills: 'Habilidades', ach: 'Conquistas', help: 'Como jogar' }[this.tab];
     const aB = tabs.querySelector('[data-t=ach]'); if (this.ach) aB.innerHTML = `Conquistas <span class="dim small">${this.ach.filter(a => a.done).length}/${this.ach.length}</span>`;
     const spB = tabs.querySelector('[data-t=skills]'); spB.innerHTML = 'Habilidades' + (this.inv.sp ? ` <span class="badge">${this.inv.sp}</span>` : '');
     const body = $('#pbody', p); this._rendering = true; body.innerHTML = '';
@@ -135,7 +166,7 @@ export class Hud {
     if (this.tab === 'craft') this.renderCraft(body);
     if (this.tab === 'skills') this.renderSkills(body);
     if (this.tab === 'ach') this.renderAch(body);
-    if (this.tab === 'help') body.innerHTML = HELP_HTML;
+    if (this.tab === 'help') body.innerHTML = helpHtml();
     this._rendering = false;
     if (this.tab === 'craft' && this._searchFocus) { const i = $('#craftsearch'); if (i) { i.focus(); const c = this._caret ?? i.value.length; i.setSelectionRange(c, c); } }
   }
@@ -148,9 +179,10 @@ export class Hud {
     const ar = el('div', 'armor'); ['Cabeça', 'Peito', 'Pernas'].forEach((n, i) => { const w = el('div', 'arw'); w.appendChild(this.makeSlot({ c: 'a', i }, m.armor[i], 'arm')); w.appendChild(el('span', 'dim', n)); ar.appendChild(w); });
     left.appendChild(el('h3', 'mt', 'Armadura'));
     left.appendChild(ar);
-    left.appendChild(el('p', 'dim small', 'Clique para pegar e clique noutro espaço para largar · Shift+clique move rápido · clique direito pega metade · Q larga o item da mão · G dá a um companheiro'));
+    left.appendChild(el('p', 'dim small', 'Clique para pegar e clique noutro espaço para largar. Shift + clique move rápido e clique direito pega metade.'));
     body.appendChild(left);
-    if (this.chest) {
+    if (this.trade) this.renderTrade(body);
+    else if (this.chest) {
       const right = el('div', 'col');
       right.appendChild(el('h3', '', 'Baú' + (this.chest.lock ? ` <span class="dim">🔒 ${esc(this.chest.lock)}</span>` : ' <span class="dim">(partilhado)</span>')));
       const g = el('div', 'grid g6'); this.chest.slots.forEach((it, i) => g.appendChild(this.makeSlot({ c: 'c', i }, it))); right.appendChild(g);
@@ -261,10 +293,10 @@ export class Hud {
   renderQuests() {
     const box = $('#quests'); const m = this.quests; if (!box || !m) return;
     if (this.questsHidden == null) this.questsHidden = !!store.get('qhide', false);
-    const rew = (r) => r && r.length ? `<div class="qrew" title="Recompensa">🎁${r.map(([id, n]) => `<img src="${icons[id]}">${n}`).join(' ')}</div>` : '';
+    const rew = (r) => r && r.length ? `<div class="qrew" title="Recompensa">${r.map(([id, n]) => `<img src="${icons[id]}">${n}`).join(' ')}</div>` : '';
     const bar = (p, n) => `<div class="qbar"><i style="width:${Math.min(100, p / n * 100)}%"></i></div><span class="qn">${p}/${n}</span>`;
     const prevMain = this._lastMain;
-    let h = `<div class="qhead"><span>MISSÕES</span><span class="dim">J ${this.questsHidden ? 'mostrar' : 'esconder'}</span></div>`;
+    let h = `<div class="qhead"><span>Missões</span><span class="dim"><kbd>${keys.label('missoes')}</kbd> ${this.questsHidden ? 'mostrar' : 'esconder'}</span></div>`;
     if (!this.questsHidden) {
       if (m.main) h += `<div class="quest main${prevMain && prevMain !== m.main.t ? ' new' : ''}"><div class="qt"><span class="qnum">${m.idx + 1}/${m.total}</span> ${esc(m.main.t)}</div><div class="qd">${esc(m.main.d)}</div><div class="qprog">${bar(m.main.p, m.main.n)}${rew(m.main.rew)}</div></div>`;
       else h += `<div class="quest main done"><div class="qt">★ Todas as missões principais cumpridas</div></div>`;
@@ -277,7 +309,7 @@ export class Hud {
   // ---------- conquistas ----------
   setAch(m) { this.ach = m.l; if (this.panel && this.tab === 'ach') this.renderPanel(); }
   achPopup(m) {
-    const n = $('#achpop'); const d = el('div', 'achpop', `<img src="${icons[m.icon]}"><div><div class="ahead">CONQUISTA DESBLOQUEADA</div><b>${esc(m.title)}</b><div class="dim small">${esc(m.d)}</div></div>`);
+    const n = $('#achpop'); const d = el('div', 'achpop', `<img src="${icons[m.icon]}"><div><div class="ahead">Conquista desbloqueada</div><b>${esc(m.title)}</b><div class="dim small">${esc(m.d)}</div></div>`);
     n.appendChild(d); setTimeout(() => d.classList.add('fade'), 4500); setTimeout(() => d.remove(), 5300);
   }
   renderAch(body) {
@@ -301,8 +333,9 @@ export class Hud {
   }
 
   // ---------- chat / avisos ----------
-  openChat() { const c = $('#chatin'); c.style.display = 'block'; c.focus(); $('#chat').classList.add('open'); }
-  closeChat() { const c = $('#chatin'); c.blur(); c.style.display = 'none'; $('#chat').classList.remove('open'); }
+  openChat() { const c = $('#chatin'); c.style.display = 'block'; c.focus(); $('#chat').classList.add('open'); this.g.mouseL = false; this.g.unlock(); }
+  get chatOpen() { return $('#chat').classList.contains('open'); }
+  closeChat() { const c = $('#chatin'), o = $('#chat'); if (!o.classList.contains('open')) return; o.classList.remove('open'); c.blur(); c.style.display = 'none'; this.g.lock(); }
   chat(from, text, c) {
     const log = $('#chatlog'); const line = el('div', 'cl');
     line.innerHTML = from ? `<b style="color:${c === -1 ? '#9cf' : colorCss(c)}">${esc(from)}:</b> ${esc(text)}` : esc(text);
@@ -319,7 +352,9 @@ export class Hud {
     setTimeout(() => d.classList.add('fade'), 1800); setTimeout(() => d.remove(), 2400);
     while (n.children.length > 6) n.firstChild.remove();
   }
-  note(text) { const n = $('#note'); n.innerHTML = `<p>${esc(text)}</p><span class="dim">(clica para fechar)</span>`; n.style.display = 'block'; n.onclick = () => n.style.display = 'none'; }
+  // a nota solta o rato; qualquer clique, a tecla de interagir ou o Esc fecham-na
+  note(text) { const n = $('#note'); n.innerHTML = `<p>${esc(text)}</p><span class="dim">Clica em qualquer sítio ou carrega em ${esc(keys.label('interagir'))} para fechar</span>`; n.style.display = 'block'; this.noteOpen = true; this.g.keys.clear(); this.g.mouseL = false; this.g.unlock(); }
+  closeNote() { if (!this.noteOpen) return; this.noteOpen = false; $('#note').style.display = 'none'; this.g.lock(); }
   hurtFlash(a) { const v = $('#vignette'); v.style.opacity = Math.min(0.8, 0.3 + a); clearTimeout(this._vt); this._vt = setTimeout(() => v.style.opacity = 0, 140); }
 
   // ---------- atualização por frame ----------
@@ -329,33 +364,38 @@ export class Hud {
     const bar = (id, v, max = 100) => { const e = $(id); e.style.width = Math.max(0, Math.min(100, v / max * 100)) + '%'; };
     bar('#b-hp i', s.hp); bar('#b-hu i', s.hu); bar('#b-st i', s.st, s.ms); bar('#b-in i', s.in);
     $('#b-hp b').textContent = Math.ceil(s.hp); $('#b-hu b').textContent = Math.ceil(s.hu); $('#b-st b').textContent = Math.ceil(s.st); $('#b-in b').textContent = Math.floor(s.in) + (s.vac ? ' 💉' : '');
+    const ar = $('#b-ar'); ar.style.display = s.o2 != null ? 'block' : 'none'; if (s.o2 != null) { bar('#b-ar i', s.o2, s.om); $('#b-ar b').textContent = s.o2 >= 60 ? `${Math.floor(s.o2 / 60)}:${String(Math.floor(s.o2 % 60)).padStart(2, '0')}` : Math.ceil(s.o2); ar.classList.toggle('danger', s.o2 < 10); }
     $('#b-in').classList.toggle('danger', s.in > 50);
     $('#b-hu').classList.toggle('danger', s.hu < 15);
     // relógio
     const t = g.time; const ph = phaseAt(g.clock);
     const name = { amanhecer: 'Amanhecer', dia: 'Dia', crepusculo: 'Crepúsculo', noite: 'Noite' }[t.ph];
-    const left = Math.max(0, Math.ceil(ph.dur - ph.t));
+    const left = Math.max(0, Math.ceil(ph.dur - ph.t)); const under = layerOf(me.y);
     $('#clock').innerHTML = `<div class="ph ${t.ph}">${name}</div><div class="cnum">${t.ph === 'noite' ? 'Noite ' + t.n : 'Dia ' + (t.n + 1)}</div><div class="dim">${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</div>` +
       (t.b ? '<div class="blood">LUA DE SANGUE</div>' : (((t.n + 1) % 7 === 0 && t.ph !== 'noite') ? '<div class="bloodw">Lua de Sangue esta noite</div>' : '')) +
       (t.fin ? `<div class="blood">Purificador: ${t.fin}s</div>` : '') + (t.v ? '<div class="good">Podridão purificada</div>' : '') +
-      (s.rot ? '<div class="rotw">Na Podridão</div>' : '');
+      (s.rot ? '<div class="rotw">Na Podridão</div>' : '') + (under ? `<div class="cavew">${under > 1 ? 'Debaixo de água' : 'Nas cavernas'}</div>` : '');
     // dial
     const frac = (g.clock % DAY_LENGTH) / DAY_LENGTH; $('#dialhand').style.transform = `rotate(${frac * 360}deg)`;
     // companheiros
     const mates = g.players.filter(p => p.id !== g.myId);
-    $('#mates').innerHTML = mates.map(p => `<div class="mate"><b style="color:${colorCss(p.c)}">${esc(p.n)}</b>${p.f & 1 ? ' <span class="bad">CAÍDO ' + p.dt + 's</span>' : p.f & 2 ? ' <span class="dim">morto</span>' : ''}<div class="mhp"><i style="width:${p.hp}%"></i></div></div>`).join('');
+    $('#mates').innerHTML = mates.map(p => `<div class="mate"><b style="color:${colorCss(p.c)}">${esc(p.n)}</b>${g.voice.talking(p.id) ? ' 🔊' : ''}${layerOf(p.y) !== under ? ` <span class="dim">${['à superfície', 'nas cavernas', 'debaixo de água'][layerOf(p.y)]}</span>` : ''}${p.f & 1 ? ' <span class="bad">CAÍDO ' + p.dt + 's</span>' : p.f & 2 ? ' <span class="dim">morto</span>' : ''}<div class="mhp"><i style="width:${p.hp}%"></i></div></div>`).join('');
     // info junto ao cursor
     const it = this.inv?.inv[this.inv.sel]; let ci = '';
     if (it) {
       const d = this.items[it.id];
-      if (d.kind === 'ranged') ci = d.bow ? `${this.count('flecha')} flechas` : `${it.a}/${d.mag} · ${this.count(d.ammo)}`;
-      else if (d.kind === 'throw' || d.kind === 'place') ci = `${it.n}`;
-      if (d.dur && it.d != null) ci += (ci ? ' · ' : '') + Math.round(it.d / d.dur * 100) + '%';
+      if (d.kind === 'ranged') ci = d.bow ? `${this.count(d.ammo)} ${this.items[d.ammo].name.toLowerCase()}` : `${it.a}/${d.mag} · ${this.count(d.ammo)}`;
+      else if (d.kind === 'rod') { const fb = g.players.find(p => p.id === g.myId)?.fb; ci = fb ? fb[2] ? 'PUXA!' : 'À espera…' : `${this.count('isco')} iscos`; }
+      else if (!g.scene?.fp && (d.kind === 'throw' || d.kind === 'place')) ci = `${it.n}`;
+      if (!g.scene?.fp && d.dur && it.d != null) ci += (ci ? ' · ' : '') + Math.round(it.d / d.dur * 100) + '%';
       if (s.rl) ci = `A recarregar ${Math.round(s.rl * 100)}%`;
     }
     if (s.rv) ci = `A reanimar ${Math.round(s.rv * 100)}%`;
-    if (g.build) ci = (ci ? ci + ' · ' : '') + 'CONSTRUÇÃO';
-    this.cursorInfo.textContent = ci; this.cursorInfo.style.display = ci && !this.panel ? 'block' : 'none';
+    const fp = g.scene?.fp; this.cursorInfo.classList.toggle('fix', !!fp); this.cursorInfo.textContent = ci; this.cursorInfo.style.display = ci && !this.panel ? 'block' : 'none';
+    $('#click').style.display = fp && !g.locked && !g.fakeLock && g.wantLock() && !this.typing && !g.dead ? 'flex' : 'none';
+    this.frames = (this.frames || 0) + 1; this.fpsT = (this.fpsT || 0) + dt; if (this.fpsT > 0.5) { const e = $('#fps'); e.style.display = settings.get('fps') ? 'block' : 'none'; e.textContent = Math.round(this.frames / this.fpsT) + ' fps'; this.frames = this.fpsT = 0; }
+    $('#mic').style.display = g.voice.me ? 'block' : 'none';
+    this.stepMap();
     $('#buildhint').style.display = g.build ? 'block' : 'none';
     $('#deadmsg').style.display = g.dead ? 'flex' : 'none';
     // chat esmaece
@@ -363,10 +403,27 @@ export class Hud {
     if (!$('#chat').classList.contains('open')) for (const l of $('#chatlog').children) l.style.opacity = now - l.dataset.t > 12000 ? 0 : 1;
     // minimapa a 5 fps
     this._mt = (this._mt || 0) + dt;
-    if (this._mt > 0.2) { this._mt = 0; this.drawMinimap(); if (this.mapOpen) this.drawMap(); }
+    if (this._mt > (this.mapOpen ? 0.06 : 0.2)) { this._mt = 0; if (this.mapOpen) this.drawMap(); else if (settings.get('minimapa')) this.drawMinimap(); }
   }
 
   // ---------- mapa / minimapa ----------
+  // chunks já explorados noutras sessões: pedem-se ao anfitrião à medida que aparecem no mapa
+  mapChunk(k) {
+    const seen = this.g.explored[k >> 3] >> (k & 7) & 1;
+    if (k >= CHUNKS * CHUNKS && !seen) { // nas cavernas o mapa só mostra o que está à volta
+      if (Math.max(Math.abs(k % CHUNKS - Math.floor(this.g.me.x / CHUNK)), Math.abs(((k / CHUNKS) | 0) - Math.floor(this.g.me.y / CHUNK))) > 1) return null;
+      this.g.explored[k >> 3] |= 1 << (k & 7);
+    }
+    const c = this.g.world.chunks.get(k) || this.mapChunks.get(k); if (c) return c;
+    if (seen && !this.mapAsked.has(k)) { this.mapAsked.add(k); this.mapWant.push(k); }
+    return null;
+  }
+  addMapChunk(c) { this.mapChunks.set(c.cx + c.cy * CHUNKS, c); }
+  genMapChunks(l) { this.mapGen.push(...l); }
+  stepMap() {
+    if (this.mapWant.length) this.g.net.send({ t: 'mapq', l: this.mapWant.splice(0, 512) });
+    for (let i = 0; i < 4 && this.mapGen.length; i++) { const k = this.mapGen.pop(); this.addMapChunk(this.g.generator.generate(k % CHUNKS, (k / CHUNKS) | 0)); }
+  }
   chunkImage(c) {
     let img = this.chunkImgs.get(c.cx + c.cy * CHUNKS);
     if (!img || img.dirty) {
@@ -378,6 +435,8 @@ export class Hud {
         let col = TCOL[c.t[i]];
         const o = c.o[i];
         if (o) col = OCOL[o] || col;
+        if ((c.t[i] === T.CAVERNA || c.t[i] === T.FUNDO) && (o === O.FERRO || o === O.CARVAO || o === O.ENXOFRE || o === O.CRISTAL)) col = OCOL[O.ROCHA_FUNDA]; // o minério não aparece no mapa
+        if (o === O.ENTRADA_MINA || o === O.ESCADA) img.ent = [x, y];
         if (rot.isRot(x, y) && (!o || o === O.ARVORE)) col = (c.t[i] === T.AGUA || c.t[i] === T.AGUA_FUNDA) ? 0x2c3420 : o ? 0x3d302a : 0x3c4428;
         d[i * 4] = col >> 16; d[i * 4 + 1] = (col >> 8) & 255; d[i * 4 + 2] = col & 255; d[i * 4 + 3] = 255;
       }
@@ -388,90 +447,97 @@ export class Hud {
   markChunk(c) { const img = this.chunkImgs.get(c.cx + c.cy * CHUNKS); if (img) img.dirty = true; }
   markAllChunks() { for (const img of this.chunkImgs.values()) img.dirty = true; }
   drawWorldMap(ctx, w, h, z, big) {
-    const me = this.g.me; ctx.fillStyle = '#07060a'; ctx.fillRect(0, 0, w, h);
+    const me = this.g.me, ox = big ? this.panX : 0, oy = big ? this.panY : 0; ctx.fillStyle = '#07060a'; ctx.fillRect(0, 0, w, h);
     ctx.imageSmoothingEnabled = false;
-    const x0 = me.x - w / 2 / z, y0 = me.y - h / 2 / z;
-    const cx0 = Math.max(0, Math.floor(x0 / CHUNK)), cy0 = Math.max(0, Math.floor(y0 / CHUNK));
-    const cx1 = Math.min(CHUNKS - 1, Math.floor((x0 + w / z) / CHUNK)), cy1 = Math.min(CHUNKS - 1, Math.floor((y0 + h / z) / CHUNK));
+    const x0 = me.x + ox - w / 2 / z, y0 = me.y + oy - h / 2 / z;
+    const under = layerOf(me.y), top = under * CHUNKS; // só a camada onde estou
+    const cx0 = Math.max(0, Math.floor(x0 / CHUNK)), cy0 = Math.max(top, Math.floor(y0 / CHUNK)); const ents = [];
+    const cx1 = Math.min(CHUNKS - 1, Math.floor((x0 + w / z) / CHUNK)), cy1 = Math.min(top + CHUNKS - 1, Math.floor((y0 + h / z) / CHUNK));
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
-      const k = cx + cy * CHUNKS; const c = this.g.world.chunks.get(k);
-      if (c) ctx.drawImage(this.chunkImage(c), Math.floor((cx * CHUNK - x0) * z), Math.floor((cy * CHUNK - y0) * z), Math.ceil(CHUNK * z), Math.ceil(CHUNK * z));
+      const k = cx + cy * CHUNKS; const c = this.mapChunk(k); if (!c) continue;
+      const im = this.chunkImage(c); const e = this.chunkImgs.get(k).ent; if (e) ents.push(e);
+      ctx.drawImage(im, Math.floor((cx * CHUNK - x0) * z), Math.floor((cy * CHUNK - y0) * z), Math.ceil(CHUNK * z), Math.ceil(CHUNK * z));
     }
-    const P = (x, y) => [(x - x0) * z, (y - y0) * z];
+    // o que está na outra camada aparece na mesma posição, esbatido
+    const P = (x, y) => [(x - x0) * z, (y % WORLD + top * CHUNK - y0) * z];
+    const faded = (y, fn) => { ctx.globalAlpha = layerOf(y) === under ? 1 : 0.45; fn(); ctx.globalAlpha = 1; };
+    for (const [ex, ey] of ents) { const [px, py] = P(ex + 0.5, ey + 0.5), q = big ? 6 : 5; ctx.fillStyle = '#ffd070'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); if (under) { ctx.moveTo(px - q, py + q); ctx.lineTo(px + q, py + q); ctx.lineTo(px, py - q); } else { ctx.moveTo(px - q, py - q); ctx.lineTo(px + q, py - q); ctx.lineTo(px, py + q); } ctx.closePath(); ctx.fill(); ctx.stroke(); }
     const dot = (x, y, r, col, ring) => { const [px, py] = P(x, y); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, r, 0, 7); ctx.fill(); if (ring) { ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke(); } };
     // cratera
     const [ccx, ccy] = P(CENTER, CENTER); if (big) { ctx.strokeStyle = 'rgba(150,200,60,0.6)'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(ccx, ccy, Math.max(6, this.g.world.rot.radius * z), 0, 7); ctx.stroke(); ctx.setLineDash([]); }
     if (big) {
       // direção da cratera se fora do ecrã
-      ctx.fillStyle = '#e09040'; ctx.font = 'bold 12px monospace';
+      ctx.fillStyle = '#e09040'; ctx.font = '600 16px "Barlow Condensed"';
       if (ccx < 0 || ccy < 0 || ccx > w || ccy > h) { const a = Math.atan2(ccy - h / 2, ccx - w / 2); const ex = w / 2 + Math.cos(a) * (Math.min(w, h) / 2 - 30), ey = h / 2 + Math.sin(a) * (Math.min(w, h) / 2 - 30); ctx.fillText('▲ Cratera da Podridão', ex - 60, ey); }
       else ctx.fillText('Cratera', ccx + 8, ccy);
     }
-    for (const m of this.markers) { const [px, py] = P(m.x, m.y); ctx.fillStyle = '#ffd040'; ctx.fillRect(px - 3, py - 3, 6, 6); ctx.strokeStyle = '#000'; ctx.strokeRect(px - 3, py - 3, 6, 6); }
-    if (this.inv?.bed) dot(this.inv.bed.x, this.inv.bed.y, big ? 5 : 3, '#e04040', true);
+    for (const m of this.markers) { if (layerOf(m.y) !== under) continue; const [px, py] = P(m.x, m.y); ctx.fillStyle = '#ffd040'; ctx.fillRect(px - 3, py - 3, 6, 6); ctx.strokeStyle = '#000'; ctx.strokeRect(px - 3, py - 3, 6, 6); }
+    if (this.inv?.bed) faded(this.inv.bed.y, () => dot(this.inv.bed.x, this.inv.bed.y, big ? 5 : 3, '#e04040', true));
     if (this.inv?.bp) { const [px, py] = P(this.inv.bp.x, this.inv.bp.y); ctx.font = (big ? 16 : 11) + 'px sans-serif'; ctx.fillText('🎒', px - 6, py + 5); }
     for (const pg of this.g.pings) dot(pg.x, pg.y, big ? 6 : 4, '#ffe040', true);
-    for (const p of this.g.players) if (p.id !== this.g.myId) dot(p.x, p.y, big ? 5 : 3, colorCss(p.c), true);
+    for (const p of this.g.players) if (p.id !== this.g.myId) faded(p.y, () => dot(p.x, p.y, big ? 5 : 3, colorCss(p.c), true));
     const [mx, my] = P(me.x, me.y);
     ctx.save(); ctx.translate(mx, my); ctx.rotate(this.g.aim); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-4, -4); ctx.lineTo(-4, 4); ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#000'; ctx.stroke(); ctx.restore();
   }
   drawMinimap() { const c = this.mini; this.drawWorldMap(this.miniCtx, c.width, c.height, 1.25, false); }
-  toggleMap() { this.mapOpen = !this.mapOpen; $('#mapwrap').style.display = this.mapOpen ? 'flex' : 'none'; if (this.mapOpen) { this.map.width = innerWidth * 0.8; this.map.height = innerHeight * 0.8; this.drawMap(); } }
-  drawMap() { this.drawWorldMap(this.mapCtx, this.map.width, this.map.height, this.mapZoom, true); const me = this.g.me; this.mapCtx.fillStyle = '#ccc'; this.mapCtx.font = '12px monospace'; this.mapCtx.fillText(`${Math.floor(me.x)}, ${Math.floor(me.y)} · roda: zoom · clique: marcador · clique direito: apagar · botão do meio: ping`, 10, this.map.height - 10); }
+  // o mapa é a vista 2D mais afastada: ocupa o ecrã todo
+  setMap(on) { if (this.mapOpen === on) return; this.mapOpen = on; $('#mapwrap').style.display = on ? 'block' : 'none'; this.root.classList.toggle('mapon', on); this.panX = this.panY = 0; if (on) this.drawMap(); }
+  drawMap() { if (this.map.width !== innerWidth || this.map.height !== innerHeight) { this.map.width = innerWidth; this.map.height = innerHeight; } this.drawWorldMap(this.mapCtx, this.map.width, this.map.height, this.mapZoom, true); const me = this.g.me; $('#mappos').textContent = `${Math.floor(me.x)}, ${Math.floor(me.y % WORLD)}${['', ', nas cavernas', ', debaixo de água'][layerOf(me.y)]}`; }
 }
 
 const TCOL = {}; for (const [k, v] of Object.entries(TERRAIN)) TCOL[k] = parseInt(v.color.slice(1), 16);
 const OCOL = {
   [O.ARVORE]: 0x1f4a1c, [O.ARVORE_MORTA]: 0x3d302a, [O.ROCHA]: 0x8a8a8e, [O.CARVAO]: 0x2a2a2e, [O.FERRO]: 0xb07040, [O.ENXOFRE]: 0xd8c030, [O.CRISTAL]: 0x8ad040,
   [O.CARRO]: 0x8a4a3a, [O.PAREDE_VELHA]: 0x9a8a7a, [O.CAIXOTE]: 0xc09060, [O.PAREDE_BETAO]: 0xa8a69e, [O.CERCA]: 0x8a6a40, [O.SACOS]: 0xb8a678, [O.TENDA]: 0x5f6a3a, [O.CULTIVO]: 0x7aae40, [O.ESTANTE]: 0x6a4422, [O.CORACAO]: 0xc0ff40,
+  [O.ROCHA_FUNDA]: 0x1b181f, [O.COGUMELO]: 0x50c8e8, [O.CAIXOTE_MINA]: 0xe0a050,
 };
 for (const o of OBJECTS) if (o && o.built) OCOL[o.id] = o.id === O.PAREDE_PEDRA ? 0xb0b0b8 : o.id === O.PAREDE_METAL || o.id === O.PORTA_METAL ? 0xc0d0e0 : 0xd09050;
 
 const HUD_HTML = `
 <div id="vignette"></div>
+<div id="click"><p>Clica para continuares a jogar</p></div>
+<div id="aim"></div>
 <div id="topleft"><canvas id="minimap" width="168" height="168"></canvas><div id="mates"></div></div>
-<div id="rightcol"><div id="clockwrap"><div id="dial"><div id="dialhand"></div></div><div id="clock"></div></div><div id="quests"></div></div>
+<div id="rightcol"><div id="clockwrap"><div id="clock"></div><div id="dial"><div id="dialhand"></div></div></div><div id="quests"></div></div>
 <div id="bars">
+  <div class="bar" id="b-ar"><span>Ar</span><i></i><b></b></div>
   <div class="bar" id="b-hp"><span>Vida</span><i></i><b></b></div>
   <div class="bar" id="b-hu"><span>Fome</span><i></i><b></b></div>
   <div class="bar" id="b-st"><span>Estamina</span><i></i><b></b></div>
   <div class="bar" id="b-in"><span>Infeção</span><i></i><b></b></div>
 </div>
-<div id="hotbar"></div>
-<div id="buildhint">MODO DE CONSTRUÇÃO (B) · clique esquerdo coloca · clique direito recolhe · escolhe o bloco na barra rápida</div>
-<div id="notices"></div><div id="toasts"></div><div id="achpop"></div>
+<div id="hotbar"></div><div id="mic">A falar</div>
+<div id="buildhint"><b>Construção</b> clique esquerdo ou direito coloca; com a mão livre, clique direito recolhe</div>
+<div id="notices"></div><div id="toasts"></div><div id="achpop"></div><div id="fps"></div>
 <div id="chat"><div id="chatlog"></div><input id="chatin" maxlength="200" placeholder="Escreve e carrega Enter (/ajuda para comandos)"></div>
-<div id="panel"><div id="tabs"><button data-t="inv">Inventário</button><button data-t="craft">Crafting</button><button data-t="skills">Habilidades</button><button data-t="ach">Conquistas</button><button data-t="help">Controlos</button><span class="dim tabhint">Tab fecha</span></div><div id="pbody"></div></div>
-<div id="mapwrap"><canvas id="mapcanvas"></canvas></div>
+<div id="mapwrap"><canvas id="mapcanvas"></canvas><aside id="mapside"><h2>Mapa</h2><p id="mappos"></p><ul><li><i style="background:#ffd070"></i>Entrada de mina</li><li><i style="background:#ffd040"></i>Marcador teu</li><li><i style="background:#e04040"></i>A tua cama</li><li><i style="background:#96c83c"></i>Podridão</li></ul><p class="dim">Arrasta para mover. Clique marca, clique direito apaga, botão do meio avisa os companheiros.</p><div class="mapbtns"><button id="mapin" aria-label="Aproximar">+</button><button id="mapout" aria-label="Afastar">−</button><button id="mapme">Onde estou</button></div><button class="btn pri" id="mapx">Voltar ao jogo</button></aside></div>
+<div id="panel"><div id="tabs"><button data-t="inv">Inventário</button><button data-t="craft">Crafting</button><button data-t="skills">Habilidades</button><button data-t="ach">Conquistas</button><button data-t="help">Como jogar</button></div><button id="pclose">Fechar</button><div class="pmain"><h2 id="ptitle"></h2><div id="pbody"></div></div></div>
 <div id="note"></div>
-<div id="deadmsg"><div>Morreste…<br><span class="dim">A renascer</span></div></div>
+<div id="deadmsg"><div><b>Morreste</b><span>A renascer. A tua mochila ficou onde caíste.</span></div></div>
 <div id="tip"></div><div id="cursorinfo"></div>
 `;
 
-export const HELP_HTML = `
-<div class="help">
-<table>
-<tr><td>W A S D</td><td>Mover</td><td>Shift</td><td>Correr</td></tr>
-<tr><td>Rato</td><td>Apontar</td><td>Espaço</td><td>Esquivar (rolar)</td></tr>
-<tr><td>Clique esquerdo</td><td>Atacar / usar ferramenta / comer</td><td>R</td><td>Recarregar</td></tr>
-<tr><td>Clique direito</td><td>Colocar bloco</td><td>E</td><td>Interagir (abrir, apanhar, dormir) · manter para reanimar</td></tr>
-<tr><td>1 – 8 / roda</td><td>Barra rápida</td><td>B</td><td>Modo de construção</td></tr>
-<tr><td>Ctrl + roda</td><td>Zoom (aproximar / afastar)</td><td>+ / −</td><td>Zoom (teclado)</td></tr>
-<tr><td>Tab</td><td>Inventário e crafting</td><td>M</td><td>Mapa</td></tr>
-<tr><td>Q</td><td>Largar item (Shift+Q: pilha)</td><td>G</td><td>Dar item a um companheiro</td></tr>
-<tr><td>Enter</td><td>Chat</td><td>Botão do meio</td><td>Ping no mundo</td></tr>
-<tr><td>Z / X / C</td><td>«Ajuda!» / «Aqui!» / «Preciso de munição»</td><td>V</td><td>Grito de Guerra (habilidade)</td></tr>
-<tr><td>Esc</td><td>Menu de pausa</td><td>J</td><td>Mostrar/esconder missões</td></tr>
-</table>
+// ajuda com as teclas que o jogador escolheu
+export function helpHtml() {
+  const k = (a) => `<kbd>${esc(keys.label(a))}</kbd>`, row = (t, d) => `<tr><td>${t}</td><td>${d}</td></tr>`;
+  return `<div class="help"><table>
+${row('Rato', 'Olhar e apontar')}${row(['frente', 'esquerda', 'tras', 'direita'].map(k).join(' '), 'Andar')}${row(k('saltar'), 'Saltar. Dá para passar por cima de cercas, mesas, caixotes e sacos de areia')}${row(k('correr') + ' ' + k('esquivar'), 'Correr e esquivar')}
+${row(k('interagir') + ' na água funda', 'Mergulhar. Debaixo de água nadas para onde olhas e ' + k('saltar') + ' sobe')}${row('Clique com a cana', 'Lançar a linha. Quando a boia mergulhar, clica outra vez')}
+${row('Clique esquerdo', 'Atacar, usar a ferramenta, comer')}${row('Clique direito', 'Colocar o bloco da mão')}${row('<kbd>1</kbd> a <kbd>8</kbd> ou roda', 'Mudar de item')}
+${row(k('interagir'), 'Abrir, apanhar, dormir. Manter para reanimar')}${row(k('recarregar'), 'Recarregar')}${row(k('construir'), 'Modo de construção')}
+${row(k('inventario'), 'Inventário, crafting e habilidades')}${row(k('largar'), 'Largar o item (com Shift, todos)')}
+${row('<kbd>Ctrl</kbd> + roda, ' + k('afastar') + ' ' + k('aproximar'), 'Zoom: ao afastar, a câmara sobe para a vista 2D e depois para o mapa')}${row(k('mapa'), 'Abrir o mapa e voltar')}
+${row(k('trocar') + ' ' + k('dar'), 'Trocar com um companheiro, ou dar-lhe o item')}${row(k('falar') + ' ' + k('chat'), 'Falar (manter) e escrever')}${row('Botão do meio', 'Marcar um ponto para os companheiros')}${row([...'ajuda aqui municao'.split(' ')].map(k).join(' '), '«Ajuda!», «Aqui!», «Preciso de munição»')}</table>
 <h3>Primeiros passos</h3>
 <ol>
-<li>Parte erva alta e arbustos à mão para ter <b>fibra</b>; apanha <b>pedras soltas</b>; corta árvores (lento à mão) para ter <b>madeira</b>.</li>
-<li>Crafting (Tab): Corda → Machado e Picareta de pedra → <b>Bancada de Trabalho</b>.</li>
-<li>Quase todas as receitas das bancadas estão bloqueadas 🔒: lê <b>livros</b> (clique esquerdo) que encontras nas <b>estantes</b> de casas, quintas, cabanas, oficinas e bibliotecas. Cada livro ensina uma receita a todo o grupo. Só podes fazer a bancada seguinte depois de aprender todas as receitas da atual.</li>
-<li>Antes do crepúsculo: paredes, uma porta, tochas e uma fogueira. Os zombies não nascem perto da luz.</li>
-<li>Blocos danificados recuperam sozinhos se não levarem dano durante 8 segundos. Para tirar uma parede tua, bate-lhe (devolve o bloco) ou usa B + clique direito.</li>
-<li>Faz uma <b>cama</b> (ponto de renascimento) e um <b>baú</b>. Cozinha carne na fogueira; chá de ervas baixa a infeção.</li>
-<li>Montanhas: carvão e ferro → <b>Forja</b>. Cidade: sucata e componentes → <b>Bancada de Armas</b>. Cristais → <b>Laboratório</b>.</li>
-<li>Objetivo: derrotar o Rei da Podridão (noite 21), construir o Purificador e levá-lo ao Coração da Podridão, no centro do mapa.</li>
-</ol>
-</div>`;
+<li>Parte erva alta e arbustos à mão para teres <b>fibra</b>, apanha <b>pedras soltas</b> e corta árvores para teres <b>madeira</b>.</li>
+<li>No crafting: corda, depois machado e picareta de pedra, depois a <b>bancada de trabalho</b>.</li>
+<li>Quase todas as receitas estão bloqueadas. Lê os <b>livros</b> das <b>estantes</b> das casas: cada um ensina uma receita a todo o grupo. A bancada seguinte só se faz depois de saber todas as receitas da atual.</li>
+<li>Antes do crepúsculo, faz paredes, uma porta, tochas e uma fogueira. Os zombies não nascem perto da luz.</li>
+<li>Os blocos danificados recuperam se não levarem dano durante 8 segundos. Para tirar uma parede tua, bate-lhe.</li>
+<li>Faz uma <b>cama</b> para renasceres nela e um <b>baú</b>. Cozinha a carne na fogueira. O chá de ervas baixa a infeção.</li>
+<li>Nas montanhas há carvão e ferro para a <b>forja</b>. Na cidade há sucata e componentes para a <b>bancada de armas</b>. Os cristais servem para o <b>laboratório</b>.</li>
+<li>Nas <b>minas</b> das montanhas há muito minério, mas é sempre noite e há Rastejantes. Leva tochas.</li>
+<li>Para ganhar, derrota o Rei da Podridão na noite 21 e leva o Purificador ao Coração da Podridão, no centro do mapa.</li>
+</ol></div>`;
+}

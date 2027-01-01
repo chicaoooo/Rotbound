@@ -1,152 +1,39 @@
-// Estruturas pré-desenhadas (plantas em texto). Cada letra é um bloco; o gerador escolhe uma
-// planta conforme o bioma, roda-a/espelha-a ao acaso e copia-a para o chunk.
+// Estruturas (casas, bunkers, quintas…) desenhadas no Tiled: https://www.mapeditor.org
+// Os mapas estão em shared/data/estruturas/*.tmj e usam o conjunto de blocos rotbound.tsj.
+// O gerador escolhe um mapa conforme o bioma (biomas.json), roda-o/espelha-o ao acaso e copia-o para o chunk.
 //
-// Legenda:
-//  ' ' limpa objetos (mantém o terreno)   '.' chão interior
-//  '#' parede velha   'B' parede de betão   'd' porta (abertura)   'f' cerca   's' sacos de areia
-//  'c' caixote (70 %)  'C' caixote   'e' estante (85 %)   'b' cama velha   't' mesa
-//  'm' armário médico   'x' caixa militar (80 %)   'g' bomba de gasolina   'k' carro (60 %)
-//  'T' tenda   'p' cultivo   'n' nota (50 %)   'a' asfalto   'r' rocha   'o' ferro   'v' carvão
+// Cada bloco do conjunto tem uma propriedade «letra» (o nome aparece no Tiled). Célula vazia = limpa os
+// objetos e mantém o terreno. Propriedades do mapa: «chao» (terreno do interior) e «campo» (terreno dos
+// cultivos), com um nome de T em constants.js. Tamanho máximo: 30 × 30 blocos.
 import { T, O } from './constants.js';
 
-export const TEMPLATES = {
-  casa: { floor: T.SOALHO, rows: [
-    'fffffffffffff',
-    'f           f',
-    'f ######### f',
-    'f #b..#.e.# f',
-    'f #...d...# f',
-    'f #t.c#..c# f',
-    'f ###d##### f',
-    'f    n      f',
-    'fffff   fffff',
-  ] },
-  casa_grande: { floor: T.SOALHO, rows: [
-    '#################',
-    '#e...#.....#b..b#',
-    '#....d.....d....#',
-    '#t...#..t..#..c.#',
-    '###d###...###d###',
-    '#.......t.......#',
-    '#c......t......e#',
-    '####d#######d####',
-  ] },
-  quinta: { floor: T.SOALHO, field: T.LAMA, rows: [
-    'ffffffffffffffffffffff',
-    'f########   #########f',
-    'f#b..e.#    #...c..t#f',
-    'f#.....d    #.......#f',
-    'f#t..c.#    d.......#f',
-    'f###d###    #..c....#f',
-    'f           ##d######f',
-    'f                    f',
-    'f  ppppppppppppppp   f',
-    'f                    f',
-    'f  ppppppppppppppp   f',
-    'f                    f',
-    'f  ppppppppppppppp   f',
-    'fffffffffff  fffffffff',
-  ] },
-  posto: { floor: T.LADRILHO, rows: [
-    'aaaaaaaaaaaaaaaaaaaa',
-    'a#########aaaaaaaaaa',
-    'a#c.t..e.#aaagaaagaa',
-    'a#.......daaaaaaaaaa',
-    'a#t..c..n#aaagaaagaa',
-    'a#########aaaaaaaaaa',
-    'aaaaaaaaaaaaaaaaaaaa',
-    'aaakaaaaaaaaaakaaaaa',
-    'aaaaaaaaaaaaaaaaaaaa',
-  ] },
-  hospital: { floor: T.LADRILHO, rows: [
-    '########################',
-    '#m.b.b.#........#b.b.bm#',
-    '#......d........d......#',
-    '#b.b.bm#...tt...#m.b.b.#',
-    '########...tt...########',
-    '#e..m..#........#c..c..#',
-    '#......d........d......#',
-    '#t..c..#........#m..e..#',
-    '#########dd#############',
-  ] },
-  bunker: { floor: T.LADRILHO, rows: [
-    '  sss      sss  ',
-    '                ',
-    'BBBBBBBddBBBBBBB',
-    'Bx.x.xB..Bb..b.B',
-    'B.....B..B.....B',
-    'B.....d..d.....B',
-    'Bx...xB..Bt..e.B',
-    'BBBBBBB..BBBBBBB',
-    'Bc.t....n.....cB',
-    'Bx............xB',
-    'BBBBBBBBBBBBBBBB',
-  ] },
-  biblioteca: { floor: T.SOALHO, rows: [
-    '##################',
-    '#e.e.e.e.#.e.e.e.#',
-    '#........#.......#',
-    '#e.e.e.e.d.e.e.e.#',
-    '#........#.......#',
-    '#e.e.e.e.#.t...t.#',
-    '####d#####d#######',
-    '#t..t..t...n....c#',
-    '#................#',
-    '########dd########',
-  ] },
-  acampamento: { floor: null, rows: [
-    'ssssssssss  ssssssssss',
-    's                    s',
-    's TT  TT     x  x    s',
-    's TT  TT          k  s',
-    's                    s',
-    's  ssss    TT  TT    s',
-    's  sxxs    TT  TT    s',
-    's  s  s              s',
-    's     t  t   c   c   s',
-    's                    s',
-    'ssssssssssssssssssssss',
-  ] },
-  cabana: { floor: T.SOALHO, rows: [
-    '#####d##',
-    '#b..e..#',
-    '#......#',
-    '#t...c.#',
-    '###d####',
-    '   n    ',
-  ] },
-  mineiro: { floor: T.ROCHA_CHAO, rows: [
-    'rr  ########',
-    'r   #e..b..#',
-    '    #.....c#',
-    'o   d..t...#',
-    'vo  #c.....#',
-    '    ########',
-    ' o v      k ',
-    'r  o   r    ',
-  ] },
-  oficina: { floor: T.ASFALTO, rows: [
-    '################',
-    '#k...k..#e.t.c.#',
-    '#.......#......#',
-    '#.......d......#',
-    '#k...k..#t..e..#',
-    '#.......#####d##',
-    '#..............#',
-    '#######dddd#####',
-  ] },
-};
+export const TEMPLATES = {};   // nome → { floor, field, rows }
+export const BY_BIOME = {};    // bioma → [[nome, peso], …]
+export const CHANCE = {};      // bioma → [probabilidade de um chunk ter estruturas, quantas tenta]
 
-// estruturas possíveis por bioma: [nome, peso]
-export const BY_BIOME = {
-  cidade: [['casa', 4], ['casa_grande', 3], ['posto', 1.2], ['hospital', 0.8], ['biblioteca', 1.2], ['oficina', 1.4], ['bunker', 0.5]],
-  planicie: [['quinta', 3], ['casa', 2], ['acampamento', 0.8], ['oficina', 0.6]],
-  floresta: [['cabana', 4], ['casa', 1], ['acampamento', 0.5], ['biblioteca', 0.3]],
-  pantano: [['cabana', 3], ['casa', 1]],
-  montanha: [['mineiro', 4], ['bunker', 0.7], ['cabana', 1]],
-};
-// probabilidade de um chunk ter estruturas e quantas tenta
-export const CHANCE = { cidade: [1, 2], planicie: [0.28, 1], floresta: [0.16, 1], pantano: [0.1, 1], montanha: [0.16, 1] };
+// d = { tileset, biomas, mapas: { nome: mapa do Tiled } }
+export function loadStructures(d) {
+  const letters = new Map();
+  for (const t of d.tileset.tiles) { const p = (t.properties || []).find(p => p.name === 'letra'); if (p) letters.set(t.id, p.value); }
+  for (const o of [TEMPLATES, BY_BIOME, CHANCE]) for (const k of Object.keys(o)) delete o[k];
+  for (const [name, m] of Object.entries(d.mapas)) {
+    const layer = m.layers.find(l => l.type === 'tilelayer' && Array.isArray(l.data));
+    if (!layer) throw new Error(`Estrutura «${name}»: no Tiled, grava o mapa em JSON com o formato de camada CSV.`);
+    if (m.width > 30 || m.height > 30) throw new Error(`Estrutura «${name}»: o tamanho máximo é 30 × 30 blocos.`);
+    const first = m.tilesets[0].firstgid; const rows = [];
+    for (let y = 0; y < m.height; y++) {
+      let r = '';
+      for (let x = 0; x < m.width; x++) { const g = layer.data[y * m.width + x] & 0x1fffffff; r += g ? letters.get(g - first) ?? ' ' : ' '; }
+      rows.push(r);
+    }
+    const prop = (k) => { const v = (m.properties || []).find(p => p.name === k)?.value; if (v && T[v] == null) throw new Error(`Estrutura «${name}»: terreno desconhecido «${v}».`); return v ? T[v] : null; };
+    TEMPLATES[name] = { floor: prop('chao'), field: prop('campo'), rows };
+  }
+  for (const [b, v] of Object.entries(d.biomas)) {
+    for (const [n] of v.estruturas) if (!TEMPLATES[n]) throw new Error(`biomas.json: não existe o mapa «${n}.tmj».`);
+    BY_BIOME[b] = v.estruturas; CHANCE[b] = [v.chance, v.tentativas];
+  }
+}
 
 export function transform(rows, rot, mirror) {
   const w = Math.max(...rows.map(r => r.length));

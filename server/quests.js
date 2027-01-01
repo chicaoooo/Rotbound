@@ -35,7 +35,7 @@ export const MAIN = [
 export const DAILY = [
   { t: 'Limpeza', d: 'Mata 10 zombies.', ev: 'kill', k: null, n: 10, rew: [['ligadura', 2]], xp: 40 },
   { t: 'Caça', d: 'Caça 2 animais.', ev: 'hunt', k: null, n: 2, rew: [['carne_cozinhada', 2]], xp: 30 },
-  { t: 'Cozinheiro', d: 'Cozinha 3 refeições numa fogueira.', ev: 'craft', k: ['carne_cozinhada', 'bagas_assadas', 'estufado', 'cha_ervas'], n: 3, rew: [['erva', 2]], xp: 30 },
+  { t: 'Cozinheiro', d: 'Cozinha 3 refeições numa fogueira.', ev: 'craft', k: ['carne_cozinhada', 'bagas_assadas', 'estufado', 'cha_ervas', 'sopa_cogumelos'], n: 3, rew: [['erva', 2]], xp: 30 },
   { t: 'Lenhador', d: 'Recolhe 30 de madeira.', ev: 'get', k: 'madeira', n: 30, rew: [['corda', 2]], xp: 30 },
   { t: 'Pedreiro', d: 'Recolhe 20 de pedra.', ev: 'get', k: 'pedra', n: 20, rew: [['tocha', 3]], xp: 30 },
   { t: 'Explorador', d: 'Abre 3 caixotes, estantes ou armários.', ev: 'loot', k: null, n: 3, rew: [['tecido', 3]], xp: 40 },
@@ -45,6 +45,11 @@ export const DAILY = [
   { t: 'Os especiais', d: 'Mata 3 zombies especiais (Corredores, Brutamontes, Cuspidores, Explosivos ou Escavadores).', ev: 'kill', k: ['corredor', 'brutamontes', 'cuspidor', 'explosivo', 'escavador'], n: 3, rew: [['balas', 8]], xp: 60, minNight: 4 },
   { t: 'Recoletor', d: 'Apanha 10 bagas.', ev: 'get', k: 'bagas', n: 10, rew: [['estufado', 1]], xp: 25 },
   { t: 'Mineiro', d: 'Mina 6 de minério de ferro.', ev: 'get', k: 'minerio_ferro', n: 6, rew: [['carvao', 3]], xp: 40, minNight: 3 },
+  // novas missões entram sempre no fim: os mundos gravados guardam o número da missão
+  { t: 'Debaixo da terra', d: 'Apanha 6 cogumelos luminosos nas cavernas.', ev: 'get', k: 'cogumelo', n: 6, rew: [['tocha', 4], ['carvao', 4]], xp: 50, minNight: 3 },
+  { t: 'Dia de pesca', d: 'Pesca 4 coisas com uma cana de pesca.', ev: 'fish', k: null, n: 4, rew: [['isco', 6]], xp: 40 },
+  { t: 'Mergulhador', d: 'Apanha 6 algas no fundo de um lago. Nada até à água funda e mergulha.', ev: 'get', k: 'alga', n: 6, rew: [['sucata', 4], ['corda', 2]], xp: 50, minNight: 2 },
+  { t: 'Enigma antigo', d: 'Resolve um enigma numas ruínas, no fundo de um lago ou nas cavernas.', ev: 'puzzle', k: null, n: 1, rew: [['lingote', 4], ['perola', 1]], xp: 120, minNight: 5 },
 ];
 
 export function questTotal(stats, q) {

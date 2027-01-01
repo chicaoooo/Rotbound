@@ -1,5 +1,5 @@
 // Definições do jogador. Na app (Electron) ficam num ficheiro (settings.json); no navegador, no localStorage.
-const R = window.rotbound || null;
+const R = globalThis.rotbound || null;
 let cache = null;
 function load() {
   if (cache || !R?.settingsLoad) return cache;

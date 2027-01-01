@@ -1,7 +1,7 @@
 {
   "name": "rotbound",
-  "version": "0.2.0",
-  "description": "Rotbound - Preso à Podridão. Sobrevivência cooperativa top-down (1 a 4 jogadores em LAN).",
+  "version": "0.5.0",
+  "description": "Rotbound - Preso à Podridão. Sobrevivência cooperativa em primeira pessoa (1 a 4 jogadores em LAN).",
   "type": "module",
   "main": "electron/main.js",
   "scripts": {
@@ -9,7 +9,7 @@
     "server": "node server/cli.js",
     "dev": "node server/cli.js --open",
     "dev:4": "node tools/dev4.js",
-    "test": "node tools/test-net.js",
+    "test": "node tools/test-regras.js && node tools/test-net.js",
     "dist": "electron-builder",
     "exe": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && electron-builder --win portable --x64",
     "instalador": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && electron-builder --win nsis --x64",
@@ -17,10 +17,11 @@
   },
   "dependencies": {
     "phaser": "^3.90.0",
+    "three": "^0.188.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "electron": "^33.4.11",
+    "electron": "^45.8.3",
     "electron-builder": "^25.1.8"
   },
   "build": {
@@ -32,6 +33,10 @@
       "shared/**",
       "client/**",
       "node_modules/phaser/dist/phaser.min.js",
+      "node_modules/three/build/three.module.js",
+      "node_modules/three/build/three.core.js",
+      "node_modules/three/package.json",
+      "node_modules/three/LICENSE",
       "node_modules/ws/**",
       "package.json"
     ],
@@ -48,7 +53,10 @@
     },
     "mac": {
       "target": "dmg",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "O chat de voz usa o microfone."
+      }
     },
     "nsis": {
       "oneClick": false,

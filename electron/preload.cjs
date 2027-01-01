@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('rotbound', {
   host: (o) => ipcRenderer.invoke('host:start', o),
   stopHost: () => ipcRenderer.invoke('host:stop'),
   openLan: (o) => ipcRenderer.invoke('host:openLan', o),
+  openNet: (o) => ipcRenderer.invoke('host:openNet', o),
   settingsLoad: () => ipcRenderer.sendSync('settings:load'),
   settingsSave: (k, v) => ipcRenderer.send('settings:save', k, v),
   lan: () => ipcRenderer.invoke('lan:list'),

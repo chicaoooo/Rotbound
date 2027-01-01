@@ -1,0 +1,186 @@
+// Testes das regras sem ecrã: cavernas, mapa revelado, trocas, estruturas do Tiled, voz e porta no router.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import dgram from 'node:dgram';
+import WebSocket from 'ws';
+import { startServer, readStructures, loadData } from '../server/server.js';
+import { openPort } from '../server/upnp.js';
+import { Generator, stepPlayer, lineOfSight } from '../shared/world.js';
+import { lampNeighbours } from '../shared/sea.js';
+import { LOOT, rollFish } from '../server/loot.js';
+import { MAIN, DAILY } from '../server/quests.js';
+import { ACHIEVEMENTS } from '../server/achievements.js';
+import { TEMPLATES } from '../shared/structures.js';
+import { encode, decode } from '../client/voice.js';
+import { O, T, OBJECTS, TERRAIN, CHUNK, CHUNKS, WORLD, VERSION } from '../shared/constants.js';
+
+loadData();
+const tests = []; const test = (n, f) => tests.push([n, f]);
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rotbound-')); const wait = (ms) => new Promise(r => setTimeout(r, ms));
+const host = (o = {}) => startServer({ port: 0, host: '127.0.0.1', seed: '7', lan: false, log: (m) => { if (/^Erro/.test(m)) console.log(m); }, ...o });
+const fake = (g, name) => { const msgs = []; const p = g.addPlayer(name, (m) => msgs.push(m), true); p.msgs = msgs; return p; };
+const join = (srv, name, pass) => new Promise((res) => {
+  const ws = new WebSocket(`ws://127.0.0.1:${srv.port}`), c = { ws, bin: [] };
+  ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', name, pass, ver: VERSION })));
+  ws.on('message', (d, b) => { if (b) return c.bin.push(d); const m = JSON.parse(d); if (m.t === 'welcome') { c.w = m; res(c); } if (m.t === 'reject') { c.reject = m.reason; res(c); } });
+});
+
+test('estruturas do Tiled: todas legíveis e com letras conhecidas', () => {
+  const d = readStructures(); assert.equal(Object.keys(TEMPLATES).length, Object.keys(d.mapas).length); assert.ok(Object.keys(TEMPLATES).length >= 11);
+  for (const [n, t] of Object.entries(TEMPLATES)) assert.ok(t.rows.join('').trim().length > 20, n);
+});
+test('cavernas: cada mina tem escada por baixo e dá para outra mina sem picareta', () => {
+  for (const seed of [7, 99]) {
+    const g = new Generator(seed), es = []; for (let cy = 0; cy < CHUNKS; cy++) for (let cx = 0; cx < CHUNKS; cx++) { const e = g.caves.entranceIn(cx, cy); if (e) es.push(e); }
+    assert.ok(es.length > 40);
+    const cs = new Map(), at = (x, y) => { const k = (x >> 5) + ',' + (y >> 5); if (!cs.has(k)) cs.set(k, g.generate(x >> 5, y >> 5)); const c = cs.get(k), i = (y & 31) * CHUNK + (x & 31); return [c.t[i], c.o[i]]; };
+    const e = es[es.length >> 1];
+    assert.equal(at(e.x, e.y)[1], O.ENTRADA_MINA); assert.equal(at(e.x, e.y + WORLD)[1], O.ESCADA);
+    const near = es.filter(q => q !== e).sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y))[0];
+    const seen = new Set([e.x + ',' + (e.y + WORLD)]), q = [[e.x, e.y + WORLD]]; let hit = false;
+    for (let i = 0; i < q.length && !hit && i < 80000; i++) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = q[i][0] + dx, y = q[i][1] + dy, k = x + ',' + y; if (seen.has(k)) continue; const [t, o] = at(x, y); if (TERRAIN[t].solid || OBJECTS[o].solid) continue;
+      seen.add(k); q.push([x, y]); if (x === near.x && y === near.y + WORLD) hit = true;
+    }
+    assert.ok(hit, 'mina vizinha inalcançável');
+  }
+});
+test('descer, subir, mortos-vivos lá em baixo e mapa gravado', async () => {
+  const save = path.join(tmp, 'a.json'); let srv = await host({ savePath: save }); let g = srv.game; const p = fake(g, 'Ana');
+  const e = g.nearestEntrance(p); p.x = e.x + 0.5; p.y = e.y + 1.5; for (let i = 0; i < 20; i++) { g.step(); g.outbound(() => {}); }
+  g.interact(p, e.x + 0.5, e.y + 0.5); assert.ok(p.y > WORLD && !g.world.solid(Math.floor(p.x), Math.floor(p.y)));
+  let z = 0; for (let i = 0; i < 1400 && !z; i++) { p.hp = 100; p.infection = 0; g.step(); g.outbound(() => {}); z = g.countZ(); } assert.ok(z > 0, 'sem zombies nas cavernas');
+  const n = (q) => q.explored.reduce((a, v) => a + v.toString(2).replaceAll('0', '').length, 0), ex = n(p); assert.ok(ex >= 49 + 9, 'explorados: ' + ex);
+  g.interact(p, e.x + 0.5, e.y + WORLD + 0.5); assert.equal(p.y > WORLD, false);
+  g.removePlayer(p.id); await srv.close();
+  srv = await host({ savePath: save }); g = srv.game; const p2 = fake(g, 'Ana'); assert.equal(n(p2), ex);
+  const sent = []; g.handle(p2, { t: 'mapq', l: [0, (p2.x >> 5) + (p2.y >> 5) * CHUNKS, 'x', -1, 1e9] }); assert.equal(p2.mapQ.length, 1);
+  g.sendMap(p2, (q, b) => sent.push(b)); assert.ok(sent.length + p2.msgs.filter(m => m.t === 'mapg').length === 1); await srv.close();
+});
+test('o chefe não desaparece quando o jogador desce', async () => {
+  const srv = await host(), g = srv.game, p = fake(g, 'Ana'), e = g.nearestEntrance(p); const b = g.spawnZombie('rei', p.x + 10, p.y);
+  p.x = e.x + 0.5; p.y = e.y + WORLD + 1.5; for (let i = 0; i < 60; i++) { p.hp = 100; g.step(); g.outbound(() => {}); } assert.ok(g.entities.has(b.id)); await srv.close();
+});
+test('troca: nada se perde nem se duplica', async () => {
+  const srv = await host(), g = srv.game, a = fake(g, 'Ana'), b = fake(g, 'Bruno'); b.x = a.x + 1; b.y = a.y;
+  const tot = (id) => [a, b].reduce((s, p) => s + g.count(p, id) + (p.trade ? p.trade.side[p.id].offer.reduce((q, i) => q + (i?.id === id ? i.n : 0), 0) : 0), 0);
+  const open = () => { g.trades.handle(a, { a: 'ask' }); g.trades.handle(b, { a: 'ask' }); assert.ok(a.trade && a.trade === b.trade); };
+  const slot = (p, id) => p.inv.findIndex(i => i?.id === id); g.addItem(a, 'madeira', 30); g.addItem(b, 'lingote', 5);
+  open(); g.handle(a, { t: 'quick', from: { c: 'p', i: slot(a, 'madeira') } }); g.handle(b, { t: 'inv', from: { c: 'p', i: slot(b, 'lingote') }, to: { c: 't', i: 3 } });
+  assert.equal(g.count(a, 'madeira'), 0); assert.equal(tot('madeira'), 30);
+  const v = a.trade.v; g.trades.confirm(a, true, v); assert.equal(a.trade.side[a.id].ok, false, 'confirmou logo a seguir a uma mudança');
+  a.trade.at = 0; g.trades.confirm(a, true, v); g.handle(b, { t: 'quick', from: { c: 't', i: 3 } }); assert.equal(a.trade.side[a.id].ok, false, 'a mudança tem de anular a confirmação');
+  g.trades.confirm(a, true, v); assert.equal(a.trade.side[a.id].ok, false, 'confirmou uma oferta antiga');
+  g.handle(b, { t: 'quick', from: { c: 'p', i: slot(b, 'lingote') } }); a.trade.at = 0; g.trades.confirm(a, true, a.trade.v); g.trades.confirm(b, true, b.trade.v);
+  assert.equal(a.trade, null); assert.equal(g.count(a, 'lingote'), 5); assert.equal(g.count(b, 'madeira'), 30);
+  open(); g.handle(b, { t: 'quick', from: { c: 'p', i: slot(b, 'madeira') } }); b.x += 20; g.step(); assert.equal(a.trade, null); assert.equal(g.count(b, 'madeira'), 30);
+  b.x = a.x + 1; open(); g.handle(b, { t: 'quick', from: { c: 'p', i: slot(b, 'madeira') } }); g.removePlayer(b.id); assert.ok(g.savedPlayers.Bruno.inv.some(i => i?.id === 'madeira' && i.n === 30));
+  for (const i of [0.5, 'map', NaN, -1, 99]) g.handle(a, { t: 'inv', from: { c: 'p', i: 0 }, to: { c: 'p', i } }); assert.ok(a.inv[0]); await srv.close();
+});
+test('rede: voz reencaminhada, palavra-passe limitada e mensagens estragadas', async () => {
+  const srv = await host({ password: 'segredo' }); const a = await join(srv, 'Ana', 'segredo'), b = await join(srv, 'Bruno', 'segredo');
+  const pk = Buffer.alloc(328, 7); pk[0] = 4; a.ws.send(pk); a.ws.send(Buffer.alloc(900, 4)); a.ws.send(JSON.stringify({ t: 'i', s: 'x', mx: 'NaN', ax: null, fire: true })); await wait(250);
+  const got = b.bin.filter(d => d[0] === 4); assert.equal(got.length, 1); assert.equal(got[0].readUInt32LE(1), a.w.id); assert.equal(got[0].length, 332); assert.equal(a.bin.filter(d => d[0] === 4).length, 0);
+  assert.ok([...srv.game.players.values()].every(p => Number.isFinite(p.x) && Number.isFinite(p.input.ax)));
+  assert.equal((await fetch(`http://127.0.0.1:${srv.port}/%E0%A4%A`)).status, 400); assert.equal((await fetch(`http://127.0.0.1:${srv.port}/client/..%2fpackage.json`)).status, 404);
+  let r; for (let i = 0; i < 6; i++) r = await join(srv, 'Zé' + i, 'errada'); assert.match(r.reject, /tentativas/); await srv.close();
+});
+test('comandos só para o anfitrião', async () => {
+  const srv = await host(), g = srv.game, p = fake(g, 'Ana'); p.isLocal = false; g.chat(p, '/dar lingote 5'); assert.equal(g.count(p, 'lingote'), 0); p.isLocal = true; g.chat(p, '/dar lingote 5'); assert.equal(g.count(p, 'lingote'), 5); await srv.close();
+});
+test('voz: compressão com pouca perda', () => {
+  const x = Float32Array.from({ length: 6400 }, (_, i) => Math.sin(i / 9) * 0.4 + Math.sin(i / 23) * 0.2), y = decode(encode(x, { p: 0, i: 0 }), { p: 0, i: 0 });
+  let s = 0, e = 0; for (let i = 200; i < x.length; i++) { s += x[i] ** 2; e += (x[i] - y[i]) ** 2; } assert.ok(10 * Math.log10(s / e) > 20);
+});
+// router a fingir: responde ao SSDP e ao SOAP como um router verdadeiro
+async function router({ ip = '203.0.113.9', permanentOnly = false, busy = [] } = {}) {
+  const maps = new Map(), type = 'urn:schemas-upnp-org:service:WANIPConnection:1';
+  const web = http.createServer((q, r) => {
+    if (q.url === '/d.xml') return r.end(`<root><service><serviceType>${type}</serviceType><controlURL>/ctl</controlURL></service></root>`);
+    let b = ''; q.on('data', c => b += c).on('end', () => {
+      const v = (t) => b.match(new RegExp(`<${t}>([^<]*)<`))?.[1], err = (c) => { r.statusCode = 500; r.end(`<errorCode>${c}</errorCode><errorDescription>x</errorDescription>`); };
+      if (b.includes('GetExternalIPAddress')) return r.end(`<NewExternalIPAddress>${ip}</NewExternalIPAddress>`);
+      const p = +v('NewExternalPort'); if (b.includes('DeletePortMapping')) { maps.delete(p); return r.end('<ok/>'); }
+      if (permanentOnly && v('NewLeaseDuration') !== '0') return err(725); if (busy.includes(p)) return err(718);
+      maps.set(p, { to: v('NewInternalClient') + ':' + v('NewInternalPort') }); r.end('<ok/>');
+    });
+  });
+  await new Promise(r => web.listen(0, '127.0.0.1', r)); const udp = dgram.createSocket('udp4'); await new Promise(r => udp.bind(0, '127.0.0.1', r));
+  udp.on('message', (m, f) => udp.send(`HTTP/1.1 200 OK\r\nLOCATION: http://127.0.0.1:${web.address().port}/d.xml\r\n\r\n`, f.port, f.address));
+  return { maps, opts: { host: '127.0.0.1', port: udp.address().port, wait: 1500 }, close() { web.close(); web.closeAllConnections(); udp.close(); } };
+}
+test('internet: abre e fecha a porta no router', async () => {
+  const r = await router({ permanentOnly: true, busy: [7777] }); const m = await openPort(7777, r.opts); assert.equal(m.address, '203.0.113.9:7778'); assert.equal(r.maps.get(7778).to, '127.0.0.1:7777');
+  await m.close(); assert.equal(r.maps.size, 0); r.close();
+  const c = await router({ ip: '100.80.1.2' }); await assert.rejects(openPort(7777, c.opts), (e) => e.cgnat === true); c.close();
+  await assert.rejects(openPort(7777, { host: '127.0.0.1', port: 9, wait: 200 }), /UPnP/);
+});
+test('internet: exige palavra-passe e fecha com o mundo', async () => {
+  const r = await router(); const srv = await host({ upnp: r.opts }); assert.equal((await srv.openNet({ password: 'abc' })).ok, false); assert.equal(r.maps.size, 0);
+  const o = await srv.openNet({ password: 'segredo' }); assert.ok(o.ok, o.error); assert.match(o.address, /^203\.0\.113\.9:\d+$/); assert.equal(r.maps.size, 1);
+  assert.match((await join(srv, 'Zé', '')).reject, /Palavra-passe/); await srv.close(); assert.equal(r.maps.size, 0); r.close();
+});
+// lago com a ruína pedida, e um jogador à superfície por cima dela
+const lake = (srv, kind) => { const g = srv.game, p = fake(g, 'Mergulhador'), s = g.world.gen.sea.nearest(1024, 1024, kind, 20); p.x = s.x + s.w / 2; p.y = s.y + s.h / 2; p.z = 0; return { g, p, s, D: WORLD * 2 }; };
+const run = (g, p, n, inp = {}) => { for (let i = 0; i < n; i++) { p.inputs.push({ s: ++p.lastSeq, mx: 0, my: 0, a: 0, ax: p.x, ay: p.y, ...inp }); g.updatePlayer(p, 0.05); } };
+test('mergulho: nadar, descer, gastar ar, bolhas, afogar e voltar a subir', async () => {
+  const srv = await host(); try {
+    const { g, p, D } = lake(srv, 'naufragio'); assert.equal(g.world.getT(Math.floor(p.x), Math.floor(p.y)), T.AGUA_FUNDA);
+    const x0 = p.x; run(g, p, 20, { mx: 1 }); assert.ok(p.x - x0 > 2 && p.x - x0 < 4, 'nada devagar'); assert.ok(p.stamina < 99, 'nadar cansa');
+    g.interact(p, p.x, p.y); assert.ok(p.y >= D, 'mergulhou'); assert.ok(p.msgs.some(m => m.t === 'pass' && m.to === 2)); assert.ok(g.stats['visit:lago']);
+    run(g, p, 200); assert.ok(p.z < 3.5, 'afunda devagar'); assert.ok(p.air < 26 && p.air > 24, 'gasta ar: ' + p.air); run(g, p, 40, { mz: -1 }); assert.ok(p.z < 0.1 || p.z > 2.5);
+    g.setTile(Math.floor(p.x), Math.floor(p.y), O.BOLHAS, 1000); run(g, p, 20); assert.equal(p.air, 35, 'as bolhas enchem'); g.setTile(Math.floor(p.x), Math.floor(p.y), 0, 0);
+    p.air = 0; const hp = p.hp; run(g, p, 40); assert.ok(p.hp < hp - 10, 'afoga-se'); p.hp = 100;
+    run(g, p, 60, { jump: true }); assert.ok(p.y < WORLD, 'volta à superfície'); run(g, p, 20); assert.equal(p.air, 35);
+    p.inv[0] = g.newItem('barbatanas', 1); p.inv[1] = g.newItem('mascara', 1); p.inv[2] = g.newItem('garrafa_ar', 1); for (const i of [0, 1, 2]) g.invQuick(p, { c: 'p', i });
+    assert.deepEqual(p.armor.map(a => a?.id), ['mascara', 'garrafa_ar', 'barbatanas']); assert.equal(g.airMax(p), 180); run(g, p, 2); assert.equal(p.fins, 1);
+    g.invMove(p, { c: 'a', i: 0 }, { c: 'a', i: 1 }); assert.equal(p.armor[0].id, 'mascara', 'cada peça no seu lugar');
+  } finally { srv.close(); }
+});
+test('enigmas: pilares por ordem, lanternas e estátuas abrem a câmara', async () => {
+  const srv = await host(); try {
+    const g = srv.game, p = fake(g, 'Sabio'); const at = (s, x, y) => { p.x = x + 0.5; p.y = y + 0.5 + s.oy; p.z = 0; }, W = WORLD * 2;
+    const use = (s, [x, y], from) => { at(s, x + from[0], y + from[1]); g.interact(p, x + 0.5, y + s.oy + 0.5); };
+    const site = (k) => { const q = g.world.gen.sea.nearest(1024, 1024, k, 20), s = g.world.gen.sea.ruinAt(q.x, q.y + W); g.world.chunkAt(s.x, s.y + W); return s; }, door = (s) => g.world.getO(s.door[0], s.door[1] + s.oy);
+    let s = site('selos'); const pil = []; s.cells.forEach((c, i) => { if (c >= '0' && c <= '3') pil[+c] = [s.x + i % s.w, s.y + (i / s.w | 0)]; });
+    use(s, pil[s.order[1]], [0, 1]); assert.equal(g.entities.size, 1, 'errar acorda um guarda'); for (const q of s.order) use(s, pil[q], [0, 1]); assert.equal(door(s), 0);
+    // a câmara abre e o cofre dá tesouro
+    const K = s.cells.indexOf('K'), kx = s.x + K % s.w, ky = s.y + (K / s.w | 0), up = s.door[1] > ky ? 1 : -1; at(s, kx, ky + up); g.interact(p, kx + 0.5, ky + s.oy + 0.5); assert.ok(g.count(p, 'perola') >= 2); assert.ok(g.stats['loot:tesouro']);
+    s = site('luzes'); let sol = null; for (let m = 0; m < 512 && !sol; m++) { const on = [...s.on]; for (let i = 0; i < 9; i++) if (m >> i & 1) for (const n of lampNeighbours(i)) on[n] = !on[n]; if (on.every(Boolean)) sol = m; }
+    for (let i = 0; i < 9; i++) if (sol >> i & 1) use(s, s.lamps[i], [1, 0]); assert.equal(door(s), 0);
+    s = site('estatuas'); const fx = s.cells[4 * s.w + 4] === 'T' || s.cells[6 * s.w + 4] === 'T' ? 1 : -1, fy = s.cells.indexOf('K') < 40 ? 1 : -1, P = (i, j) => [s.x + (fx > 0 ? i : 12 - i), s.y + (fy > 0 ? j : 10 - j)], push = (i, j, a, b) => use(s, P(i, j), [a * fx, b * fy]);
+    push(4, 6, 1, 0); push(3, 6, 0, 1); push(9, 7, 0, 1); push(9, 6, 0, 1); push(8, 9, 0, 1); assert.equal(door(s), O.SELO); use(s, P(8, 4), [0, 1]); assert.equal(g.world.getO(...[P(4, 6)[0], P(4, 6)[1] + W]), O.ESTATUA, 'a alavanca repõe');
+    push(4, 6, 1, 0); push(3, 6, 0, 1); push(9, 7, 0, 1); push(9, 6, 0, 1); push(8, 9, 0, 1); push(8, 8, 0, 1); push(8, 7, 1, 0); push(7, 7, 1, 0); assert.equal(door(s), 0); assert.equal(g.stats['puzzlekind:*'], 3);
+  } finally { srv.close(); }
+});
+test('mergulho: o anfitrião aceita nadar para cima e para baixo', async () => {
+  const srv = await host(); try { const { g, p } = lake(srv, 'selos'); p.inputs.length = 0; g.onInput(p, { s: 1, mx: 0, my: 0, mz: -0.5, a: 0 }); assert.equal(p.inputs[0].mz, -0.5); g.onInput(p, { s: 2, mz: 99 }); assert.equal(p.inputs[1].mz, 1); } finally { srv.close(); }
+});
+test('pesca: lança, espera, puxa na altura certa e gasta isco', async () => {
+  const srv = await host(); try {
+    const { g, p } = lake(srv, 'selos'); p.inv[0] = g.newItem('cana_pesca', 1); p.inv[1] = g.newItem('isco', 3); p.sel = 0;
+    const click = () => { p.cd = 0; run(g, p, 1, { fire: true, ax: p.x + 4, ay: p.y }); run(g, p, 1); }; click(); assert.ok(p.fishing); assert.equal(g.count(p, 'isco'), 2);
+    click(); assert.equal(p.fishing, null, 'puxar cedo não dá nada'); click(); let n = 0; while (!(p.fishing.bite > 0) && n++ < 400) { p.stamina = 100; run(g, p, 1); } assert.ok(p.fishing.bite > 0); click(); assert.equal(g.stats['fish:*'], 1); assert.equal(p.inv[0].d, 59);
+    const all = new Set(); for (const b of ['lago', 'pantano', 'caverna']) for (let i = 0; i < 4000; i++) all.add(rollFish(b, { deep: i & 1, night: i & 2, rot: i & 4, luck: 3 })); for (const id in g.items) if (g.items[id].fish) assert.ok(all.has(id), id); for (const id of all) assert.ok(g.items[id], id);
+  } finally { srv.close(); }
+});
+test('dados: receitas, saque e missões usam itens que existem', async () => {
+  const srv = await host(); try { const g = srv.game; for (const r of g.recipes) for (const id of [r.out, ...Object.keys(r.in)]) assert.ok(g.items[id], r.id + ' → ' + id); for (const t in LOOT) for (const [id] of LOOT[t]) assert.ok(g.items[id], id); for (const q of [...MAIN, ...DAILY]) for (const [id] of q.rew) assert.ok(g.items[id], id); for (const a of ACHIEVEMENTS) assert.ok(g.items[a.icon], a.id + ' → ' + a.icon); } finally { srv.close(); }
+});
+test('salto: sobe e desce, passa por cima de objetos baixos e não atravessa paredes', () => {
+  const w = { o: new Map(), getT: () => T.RELVA, getO(x, y) { return this.o.get(x + ',' + y) || 0; }, solid(x, y) { return !!OBJECTS[this.getO(x, y)].solid; }, blocked(x, y) { return this.solid(x, y); } };
+  const run = (o, jump, n = 60) => { w.o.clear(); if (o) w.o.set('5,0', o); const p = { x: 3.5, y: 0.5, stamina: 100 }; let top = 0, on = 0; for (let i = 0; i < n; i++) { stepPlayer(p, { mx: 1, my: 0, jump: jump && p.x > 3.6 }, w, 1 / 20); top = Math.max(top, p.z); if (!p.vz && p.z > 0) on = p.z; } return { ...p, top, on }; };
+  const f = run(0, false); assert.equal(f.top, 0); const j = run(0, true); assert.ok(j.top > 1 && j.top < 1.4, 'altura ' + j.top);
+  for (let o = 1; o < OBJECTS.length; o++) { const d = OBJECTS[o]; if (!d?.solid) continue; assert.ok(run(o, false).x < 5, d.name); if (d.low) assert.ok(run(o, true).x > 6.5, 'saltar ' + d.name); else assert.ok(run(o, true).x < 5, 'não saltar ' + d.name); }
+  const p = { x: 4.5, y: 0.5, z: 1.2, vz: 0, stamina: 100 }; w.o.clear(); w.o.set('4,0', O.CAIXOTE); for (let i = 0; i < 20; i++) stepPlayer(p, {}, w, 1 / 20); assert.equal(p.z, OBJECTS[O.CAIXOTE].low); assert.ok(lineOfSight(w, 1.5, 0.5, 4.5, 0.5));
+  for (let i = 0; i < 20; i++) stepPlayer(p, { my: 1 }, w, 1 / 20); assert.equal(p.z, 0); assert.ok(p.y > 1.5);
+  assert.equal(run(0, true).downed, undefined); const c = { x: 3, y: 0.5, downed: true, stamina: 100 }; stepPlayer(c, { jump: true }, w, 1 / 20); assert.equal(c.z, 0);
+});
+
+let bad = 0;
+for (const [n, f] of tests) { try { await f(); console.log('✓', n); } catch (e) { bad++; console.log('✗', n, '\n ', e.stack); } }
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(bad ? `${bad} de ${tests.length} testes falharam` : `${tests.length} testes passaram`); process.exit(bad ? 1 : 0);

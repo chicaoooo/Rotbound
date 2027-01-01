@@ -95,6 +95,21 @@
     "stack": 20,
     "food": 6
   },
+  "cogumelo": {
+    "name": "Cogumelos",
+    "kind": "food",
+    "stack": 20,
+    "food": 7,
+    "desc": "Crescem nas cavernas e dão luz."
+  },
+  "sopa_cogumelos": {
+    "name": "Sopa de cogumelos",
+    "kind": "food",
+    "stack": 20,
+    "food": 35,
+    "inf": -5,
+    "regen": 15
+  },
   "carne_crua": {
     "name": "Carne crua",
     "kind": "food",
@@ -534,5 +549,243 @@
     "stack": 20,
     "st": "laboratorio",
     "desc": "Clique esquerdo para ler: ensina uma receita nova a todo o grupo."
+  },
+  "alga": {
+    "name": "Algas",
+    "kind": "food",
+    "stack": 20,
+    "food": 4
+  },
+  "coral": {
+    "name": "Coral",
+    "kind": "res",
+    "stack": 50,
+    "desc": "Brilha um pouco no escuro."
+  },
+  "ostra": {
+    "name": "Ostra",
+    "kind": "food",
+    "stack": 20,
+    "food": 8
+  },
+  "perola": {
+    "name": "Pérola",
+    "kind": "res",
+    "stack": 20,
+    "desc": "Serve para o melhor equipamento de mergulho e de pesca."
+  },
+  "gelatina": {
+    "name": "Gelatina de medusa",
+    "kind": "res",
+    "stack": 20,
+    "desc": "Com fibra, dá um bom isco."
+  },
+  "isco": {
+    "name": "Isco",
+    "kind": "res",
+    "stack": 50,
+    "desc": "Gasta-se um de cada vez que lanças a linha. O peixe morde mais depressa e melhor."
+  },
+  "mascara": {
+    "name": "Máscara de mergulho",
+    "kind": "armor",
+    "stack": 1,
+    "slot": 0,
+    "red": 0,
+    "dur": 900,
+    "air": 25,
+    "desc": "Mais 25 segundos de ar e vê-se mais longe debaixo de água."
+  },
+  "garrafa_ar": {
+    "name": "Garrafa de ar",
+    "kind": "armor",
+    "stack": 1,
+    "slot": 1,
+    "red": 0.05,
+    "dur": 900,
+    "air": 120,
+    "desc": "Mais 2 minutos de ar. Enche à superfície ou nas fendas de bolhas."
+  },
+  "garrafa_dupla": {
+    "name": "Garrafas duplas",
+    "kind": "armor",
+    "stack": 1,
+    "slot": 1,
+    "red": 0.12,
+    "dur": 1600,
+    "air": 280,
+    "desc": "Mais 4 minutos e 40 segundos de ar."
+  },
+  "barbatanas": {
+    "name": "Barbatanas",
+    "kind": "armor",
+    "stack": 1,
+    "slot": 2,
+    "red": 0,
+    "dur": 600,
+    "fins": true,
+    "desc": "Nadas 40% mais depressa e cansas-te metade."
+  },
+  "tridente": {
+    "name": "Tridente antigo",
+    "kind": "melee",
+    "stack": 1,
+    "dmg": 48,
+    "cd": 0.6,
+    "range": 2.5,
+    "arc": 45,
+    "kb": 6,
+    "dur": 700,
+    "desc": "Só existe nos cofres das ruínas."
+  },
+  "arpoeira": {
+    "name": "Espingarda de arpões",
+    "kind": "ranged",
+    "stack": 1,
+    "dmg": 42,
+    "cd": 0.9,
+    "ammo": "arpao",
+    "mag": 1,
+    "reload": 0,
+    "spread": 1.5,
+    "noise": 0,
+    "range": 16,
+    "dur": 300,
+    "bow": true,
+    "sub": true,
+    "desc": "Também dispara debaixo de água."
+  },
+  "arpao": {
+    "name": "Arpões",
+    "kind": "ammo",
+    "stack": 20
+  },
+  "cana_pesca": {
+    "name": "Cana de pesca",
+    "kind": "rod",
+    "stack": 1,
+    "dur": 60,
+    "range": 6,
+    "wait": 1,
+    "window": 1.5,
+    "luck": 0,
+    "desc": "Clica para lançar à água. Quando a boia mergulhar, clica outra vez."
+  },
+  "cana_reforcada": {
+    "name": "Cana reforçada",
+    "kind": "rod",
+    "stack": 1,
+    "dur": 180,
+    "range": 9,
+    "wait": 0.75,
+    "window": 1.9,
+    "luck": 1,
+    "desc": "Lança mais longe e o peixe demora menos."
+  },
+  "cana_mestre": {
+    "name": "Cana de mestre",
+    "kind": "rod",
+    "stack": 1,
+    "dur": 500,
+    "range": 13,
+    "wait": 0.5,
+    "window": 2.4,
+    "luck": 3,
+    "desc": "A melhor para apanhar peixes raros."
+  },
+  "peixe_perca": {
+    "name": "Perca",
+    "kind": "food",
+    "stack": 20,
+    "food": 6,
+    "inf": 2,
+    "fish": true
+  },
+  "peixe_carpa": {
+    "name": "Carpa",
+    "kind": "food",
+    "stack": 20,
+    "food": 8,
+    "inf": 2,
+    "fish": true
+  },
+  "peixe_truta": {
+    "name": "Truta",
+    "kind": "food",
+    "stack": 20,
+    "food": 8,
+    "inf": 1,
+    "fish": true
+  },
+  "peixe_enguia": {
+    "name": "Enguia",
+    "kind": "food",
+    "stack": 20,
+    "food": 7,
+    "inf": 3,
+    "fish": true
+  },
+  "peixe_cego": {
+    "name": "Peixe-cego",
+    "kind": "food",
+    "stack": 20,
+    "food": 6,
+    "inf": 2,
+    "fish": true,
+    "desc": "Só vive nas águas das cavernas."
+  },
+  "peixe_lucio": {
+    "name": "Lúcio",
+    "kind": "food",
+    "stack": 20,
+    "food": 12,
+    "inf": 2,
+    "fish": true
+  },
+  "peixe_podre": {
+    "name": "Peixe podre",
+    "kind": "food",
+    "stack": 20,
+    "food": 4,
+    "inf": 12,
+    "fish": true,
+    "desc": "Tem três olhos. Nenhum parece feliz."
+  },
+  "peixe_dourado": {
+    "name": "Peixe-dourado",
+    "kind": "food",
+    "stack": 5,
+    "food": 40,
+    "inf": -25,
+    "regen": 40,
+    "fish": true,
+    "desc": "Raríssimo. Comê-lo baixa a infeção."
+  },
+  "peixe_grelhado": {
+    "name": "Peixe grelhado",
+    "kind": "food",
+    "stack": 20,
+    "food": 28
+  },
+  "enguia_fumada": {
+    "name": "Enguia fumada",
+    "kind": "food",
+    "stack": 20,
+    "food": 36,
+    "regen": 15
+  },
+  "caldeirada": {
+    "name": "Caldeirada",
+    "kind": "food",
+    "stack": 10,
+    "food": 60,
+    "regen": 30
+  },
+  "salada_algas": {
+    "name": "Salada de algas",
+    "kind": "food",
+    "stack": 20,
+    "food": 16,
+    "inf": -3
   }
 }

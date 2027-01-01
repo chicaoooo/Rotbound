@@ -2,39 +2,46 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  CHUNK, CHUNKS, WORLD, CENTER, DT, TICK_RATE, ACTIVE_CHUNK_RADIUS, T, O, OBJECTS, TERRAIN, ZT, ANIMALS, PROJ, PLAYER,
+  CHUNK, CHUNKS, CHUNKS_H, WORLD, WORLD_H, CENTER, isUnder, isSea, layerOf, SEA_TOP, ROOF_Z, AIR, SYMBOLS, seaLow, DT, TICK_RATE, ACTIVE_CHUNK_RADIUS, T, O, OBJECTS, TERRAIN, ZT, ANIMALS, PROJ, PLAYER,
   PHASES, DAY_LENGTH, phaseAt, xpForLevel, SLOT, hash2, VERSION,
 } from '../shared/constants.js';
 import { BaseWorld, Generator, chunkKey, collideMove, stepPlayer, lineOfSight } from '../shared/world.js';
 import { SKILLS } from '../shared/skills.js';
 import { FlowField, FF_SIZE } from './flowfield.js';
-import { rollLoot, rollBooks, NOTES } from './loot.js';
+import { rollLoot, rollBooks, rollFish, FISH_XP, NOTES } from './loot.js';
+import { riddle, lampNeighbours } from '../shared/sea.js';
 import { recipeState, learnable, BOOK_FOR } from '../shared/recipes.js';
 import { MAIN, DAILY, questTotal } from './quests.js';
 import { ACHIEVEMENTS } from './achievements.js';
+import { Trades } from './trade.js';
 
 const key = (x, y) => x + ',' + y;
 const unkey = k => k.split(',').map(Number);
 const rand = Math.random;
+const DRY = new Set([O.TOCHA, O.FOGUEIRA, O.FORJA, O.GERADOR, O.CAMA, O.PURIFICADOR, O.HOLOFOTE, O.TORRE, O.LABORATORIO]); // não se colocam debaixo de água
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 
 class ServerWorld extends BaseWorld {
   constructor(seed) { super(seed); this.gen = new Generator(seed); this.saved = new Map(); }
   ensure(cx, cy) {
-    if (cx < 0 || cy < 0 || cx >= CHUNKS || cy >= CHUNKS) return null;
+    if (cx < 0 || cy < 0 || cx >= CHUNKS || cy >= CHUNKS_H) return null;
     const k = chunkKey(cx, cy);
     let c = this.chunks.get(k);
     if (!c) {
       c = this.gen.generate(cx, cy);
       const s = this.saved.get(k);
-      if (s) { c.t.set(s.t); c.o.set(s.o); c.h.set(s.h); c.modified = true; this.saved.delete(k); }
+      if (s) { c.t.set(s.t); c.o.set(s.o); c.h.set(s.h); c.modified = true; this.saved.delete(k);
+        // mundos antigos: abre a entrada de mina se ninguém construiu por cima
+        const e = cy < CHUNKS ? this.gen.caves.entranceIn(cx, cy) : null;
+        if (e) { const i = (e.y % CHUNK) * CHUNK + (e.x % CHUNK); if (!OBJECTS[c.o[i]].built) { c.o[i] = O.ENTRADA_MINA; c.h[i] = OBJECTS[O.ENTRADA_MINA].hp; } }
+      }
       this.chunks.set(k, c);
     }
     return c;
   }
   chunkAt(x, y) {
-    if (x < 0 || y < 0 || x >= WORLD || y >= WORLD) return null;
+    if (!(x >= 0 && y >= 0 && x < WORLD && y < WORLD_H)) return null;
     return this.ensure((x / CHUNK) | 0, (y / CHUNK) | 0);
   }
 }
@@ -82,6 +89,8 @@ export class Game {
     this.finale = null;       // {x,y,t} — carga final do Purificador
     this.victory = false;
     this.log = opts.log || (() => {});
+    this.trades = new Trades(this);
+    this.caveT = 8; this.seaT = 3;
     this.chunkPlayers = null;
     if (this.opts.savePath && fs.existsSync(this.opts.savePath)) this.load();
     if (!this.daily.length) this.rollDaily();
@@ -93,7 +102,7 @@ export class Game {
   playerCount() { let n = 0; for (const p of this.players.values()) n++; return n; }
   addPlayer(name, send, isLocal) {
     const id = this.nextId++;
-    const s = this.savedPlayers[name];
+    const s = Object.hasOwn(this.savedPlayers, name) ? this.savedPlayers[name] : null;
     const p = {
       id, name, send, isLocal, x: this.spawn.x, y: this.spawn.y, a: 0,
       hp: 100, hunger: 100, stamina: 100, infection: 0, dodgeT: 0, dodgeX: 0, dodgeY: 0, kx: 0, ky: 0,
@@ -104,13 +113,15 @@ export class Game {
       cd: 0, reloadT: 0, reloadTotal: 0, staminaT: 0, vaccine: 0, shoutNight: -1, buffT: 0, buffMul: 1, regenT: 0,
       eHold: false, reviveT: 0, openChest: null, invDirty: true, sentChunks: new Set(), color: 0, build: false,
       hungerAcc: 0, regenAcc: 0, starveAcc: 0, lastHit: 0, newbie: !s,
-      backpack: null,
+      backpack: null, explored: new Uint8Array(CHUNKS * CHUNKS_H / 8), mapQ: [],
     };
     if (s) Object.assign(p, {
       x: s.x, y: s.y, hp: s.hp, hunger: s.hunger, infection: s.infection, inv: s.inv, invSize: s.invSize, armor: s.armor,
       xp: s.xp, level: s.level, sp: s.sp, skills: s.skills || {}, bed: s.bed, vaccine: s.vaccine || 0, backpack: s.backpack || null,
     });
+    if (s?.map) { const b = Buffer.from(s.map, 'base64'); if (b.length <= p.explored.length) p.explored.set(b); } // os mapas antigos tinham menos camadas
     while (p.inv.length < SLOT.HOTBAR + SLOT.MAIN + SLOT.BACKPACK) p.inv.push(null);
+    p.air = this.airMax(p);
     if (!s) {
       // aparece junto à cama de um companheiro, se existir
       const mate = Object.values(this.savedPlayers).find(q => q.bed) || [...this.players.values()].find(q => q.bed);
@@ -131,6 +142,7 @@ export class Game {
     this.addItem(p, 'bagas', 4);
   }
   unstick(p) {
+    p.z = p.vz = 0; if (this.world.getT(Math.floor(p.x), Math.floor(p.y)) === T.AGUA_FUNDA) return; // na água nada-se
     if (!this.world.solid(Math.floor(p.x), Math.floor(p.y))) return;
     for (let r = 1; r < 12; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       const x = Math.floor(p.x) + dx, y = Math.floor(p.y) + dy;
@@ -139,6 +151,7 @@ export class Game {
   }
   removePlayer(id) {
     const p = this.players.get(id); if (!p) return;
+    this.trades.cancel(p, `${p.name} saiu do jogo.`);
     this.savePlayer(p);
     this.players.delete(id); this.ff.delete(id);
     this.broadcast({ t: 'n', text: `${p.name} saiu do jogo.` });
@@ -148,6 +161,7 @@ export class Game {
     this.savedPlayers[p.name] = {
       x: pos.x, y: pos.y, hp: p.dead ? 100 : Math.max(p.hp, 1), hunger: p.hunger, infection: p.infection, inv: p.inv, invSize: p.invSize,
       armor: p.armor, xp: p.xp, level: p.level, sp: p.sp, skills: p.skills, bed: p.bed, vaccine: p.vaccine, backpack: p.backpack,
+      map: Buffer.from(p.explored).toString('base64'),
     };
   }
   sk(p, k) { return p.skills[k] || 0; }
@@ -219,7 +233,7 @@ export class Game {
     if (hp == null) hp = no.hp;
     this.world.setTile(x, y, o, Math.min(65535, Math.round(hp)));
     if (no.built) this.built.add(k);
-    if (no.light) this.lights.add(k);
+    if (no.light && !no.natural) this.lights.add(k);
     if (no.turret) this.turrets.add(k);
     if (no.generator) this.generators.add(k);
     if (no.purifier) this.purifiers.add(k);
@@ -294,7 +308,9 @@ export class Game {
 
   // ======================= Entradas dos clientes =======================
   onInput(p, m) {
-    if (p.inputs.length < 30) p.inputs.push(m);
+    // nunca confiar nos números que chegam pela rede
+    const n = (v) => Number.isFinite(v) ? v : 0;
+    if (p.inputs.length < 30) p.inputs.push({ s: n(m.s), mx: n(m.mx), my: n(m.my), mz: clamp(n(m.mz), -1, 1), run: !!m.run, dodge: !!m.dodge, jump: !!m.jump, fire: !!m.fire, a: n(m.a), ax: n(m.ax), ay: n(m.ay) });
   }
   handle(p, m) {
     switch (m.t) {
@@ -320,11 +336,13 @@ export class Game {
       case 'repair': return this.repairItem(p);
       case 'use': return this.useHeld(p, m.x, m.y);
       case 'unequip': return this.unequip(p, m.s | 0);
+      case 'trade': return this.trades.handle(p, m);
+      case 'mapq': if (Array.isArray(m.l) && p.mapQ.length < 4096) for (const k of m.l.slice(0, 512)) if (Number.isInteger(k) && k >= 0 && k < CHUNKS * CHUNKS_H && p.explored[k >> 3] >> (k & 7) & 1) p.mapQ.push(k); return;
     }
   }
   chat(p, text) {
     if (!text.trim()) return;
-    if (text.startsWith('/') && (this.opts.cheats || p.isLocal)) return this.command(p, text.slice(1).trim().split(/\s+/));
+    if (text.startsWith('/') && this.opts.cheats && p.isLocal) return this.command(p, text.slice(1).trim().split(/\s+/));
     this.broadcast({ t: 'chat', from: p.name, c: p.color, text });
   }
   command(p, a) {
@@ -338,11 +356,13 @@ export class Game {
       }
       case 'dia': this.clock = Math.ceil(this.clock / DAY_LENGTH) * DAY_LENGTH + PHASES[0].dur + 1; return say('Dia.');
       case 'dar': { const id = a[1], n = +(a[2] || 1); if (!this.items[id]) return say('Item desconhecido. Ex.: /dar lingote 20'); this.addItem(p, id, n); return say(`+${n} ${this.items[id].name}`); }
-      case 'tp': p.x = +a[1] + 0.5; p.y = +a[2] + 0.5; this.unstick(p); return;
+      case 'tp': { const x = +a[1], y = +a[2]; if (!(x >= 0 && y >= 0 && x < WORLD && y < WORLD_H)) return say('Ex.: /tp 1000 1000'); p.x = x + 0.5; p.y = y + 0.5; this.unstick(p); return; }
+      case 'mina': { const e = this.nearestEntrance(p); if (!e) return say('Não há minas por perto.'); p.x = e.x + 0.5; p.y = e.y + 1.5; this.unstick(p); return say(`Entrada de mina em ${e.x}, ${e.y}.`); }
+      case 'lago': { const s = this.world.gen.sea.nearest(p.x, p.y % WORLD, a[1]); if (!s) return say('Não há lagos por perto. Ex.: /lago naufragio, /lago selos, /lago luzes, /lago estatuas'); p.x = s.x + s.w / 2; p.y = s.y + s.h / 2; p.z = p.vz = 0; return say(`${s.kind} no fundo, em ${s.x}, ${s.y}.`); }
       case 'centro': p.x = CENTER + 10.5; p.y = CENTER + 10.5; this.unstick(p); return;
       case 'zombie': { const t = a[1] || 'errante'; if (!ZT[t]) return say('Tipos: ' + Object.keys(ZT).join(', ')); for (let i = 0; i < (+a[2] || 1); i++) this.spawnZombie(t, p.x + Math.cos(i) * 8, p.y + Math.sin(i) * 8); return; }
       case 'xp': this.giveXP(p, +a[1] || 500); return;
-      case 'ajuda': return say('Comandos: /noite [n], /dia, /dar item n, /tp x y, /centro, /zombie tipo n, /xp n, /guardar');
+      case 'ajuda': return say('Comandos: /noite [n], /dia, /dar item n, /tp x y, /centro, /mina, /lago tipo, /zombie tipo n, /xp n, /guardar');
       case 'guardar': this.save(); return say('Mundo gravado.');
       default: return say('Comando desconhecido. /ajuda');
     }
@@ -380,7 +400,8 @@ export class Game {
   }
   // slot refs: {c:'p'|'c'|'a', i}
   slotRef(p, s) {
-    if (!s) return null;
+    if (!s || !Number.isInteger(s.i)) return null;
+    if (s.c === 't') return this.trades.slotRef(p, s.i);
     if (s.c === 'p') { if (s.i < 0 || s.i >= p.invSize) return null; return { arr: p.inv, i: s.i }; }
     if (s.c === 'a') { if (s.i < 0 || s.i > 2) return null; return { arr: p.armor, i: s.i, armor: true }; }
     if (s.c === 'c' && p.openChest) {
@@ -392,18 +413,30 @@ export class Game {
   invMove(p, from, to, half) {
     const a = this.slotRef(p, from), b = this.slotRef(p, to); if (!a || !b) return;
     const A = a.arr[a.i], B = b.arr[b.i]; if (!A) return;
-    if (b.armor && this.items[A.id]?.kind !== 'armor') return;
-    if (a.armor && B && this.items[B.id]?.kind !== 'armor') return;
+    const fits = (it, i) => this.items[it.id]?.kind === 'armor' && (this.items[it.id].slot ?? 1) === i;
+    if (b.armor && !fits(A, b.i)) return A && this.items[A.id]?.kind === 'armor' ? this.notice(p, 'Essa peça não é para aí') : undefined;
+    if (a.armor && B && !fits(B, a.i)) return;
     if (half && A.n > 1 && !B) { const k = Math.floor(A.n / 2); A.n -= k; b.arr[b.i] = { ...A, n: k }; }
     else if (B && B !== A && B.id === A.id && this.stackOf(A.id) > 1) {
       const k = Math.min(A.n, this.stackOf(A.id) - B.n); B.n += k; A.n -= k; if (A.n <= 0) a.arr[a.i] = null;
     } else { a.arr[a.i] = B; b.arr[b.i] = A; }
     p.invDirty = true;
+    if (a.trade || b.trade) this.trades.changed(p);
     if (a.chest) this.chestChanged(a.chest); if (b.chest && b.chest !== a.chest) this.chestChanged(b.chest);
   }
   invQuick(p, from) {
     const a = this.slotRef(p, from); if (!a || !a.arr[a.i]) return;
     const it = a.arr[a.i];
+    if (a.trade) { a.arr[a.i] = this.addItemObjNoGround(p, it); this.trades.changed(p); return; }
+    if (!a.armor && !a.chest) {
+      const off = this.trades.offer(p);
+      if (off) {
+        const st = this.stackOf(it.id);
+        if (st > 1) for (const s of off) if (s && s.id === it.id && s.n < st && it.n > 0) { const k = Math.min(it.n, st - s.n); s.n += k; it.n -= k; }
+        if (it.n <= 0) a.arr[a.i] = null; else { const j = off.indexOf(null); if (j >= 0) { off[j] = it; a.arr[a.i] = null; } }
+        p.invDirty = true; this.trades.changed(p); return;
+      }
+    }
     if (a.chest) { a.arr[a.i] = null; const left = this.addItemObjNoGround(p, it); if (left) a.arr[a.i] = left; this.chestChanged(a.chest); return; }
     if (a.armor) { a.arr[a.i] = null; this.addItemObj(p, it); return; }
     if (p.openChest) {
@@ -415,7 +448,7 @@ export class Game {
         p.invDirty = true; this.chestChanged(p.openChest); return;
       }
     }
-    if (this.items[it.id]?.kind === 'armor') { const old = p.armor[1]; p.armor[1] = it; a.arr[a.i] = old; p.invDirty = true; return; }
+    if (this.items[it.id]?.kind === 'armor') { const sl = this.items[it.id].slot ?? 1, old = p.armor[sl]; p.armor[sl] = it; a.arr[a.i] = old; p.invDirty = true; return; }
     // entre barra rápida e inventário
     const hot = a.i < SLOT.HOTBAR; const r0 = hot ? SLOT.HOTBAR : 0, r1 = hot ? p.invSize : SLOT.HOTBAR;
     for (let i = r0; i < r1; i++) if (!p.inv[i]) { p.inv[i] = it; a.arr[a.i] = null; p.invDirty = true; return; }
@@ -503,7 +536,7 @@ export class Game {
   }
   giveXP(p, n) {
     p.xp += n;
-    while (p.xp >= xpForLevel(p.level)) { p.xp -= xpForLevel(p.level); p.level++; p.sp++; this.notice(p, `Nível ${p.level}! +1 ponto de habilidade (Tab)`, 'good'); }
+    while (p.xp >= xpForLevel(p.level)) { p.xp -= xpForLevel(p.level); p.level++; p.sp++; this.notice(p, `Nível ${p.level}! +1 ponto de habilidade para gastar no inventário`, 'good'); }
     p.invDirty = true;
   }
   shareXP(x, y, n) { for (const p of this.players.values()) if (!p.dead && Math.hypot(p.x - x, p.y - y) <= 30) this.giveXP(p, n); }
@@ -543,8 +576,10 @@ export class Game {
       if (o && OBJECTS[o].interact && Math.hypot(tx + 0.5 - p.x, ty + 0.5 - p.y) < 2.4) tgt = { x: tx, y: ty, o };
     }
     if (!tgt) tgt = this.findNear(p.x, p.y, 2, (o) => o.interact);
-    if (!tgt || Math.hypot(tgt.x + 0.5 - p.x, tgt.y + 0.5 - p.y) > 2.4) return;
-    const def = OBJECTS[tgt.o]; const k = key(tgt.x, tgt.y);
+    if (!tgt || Math.hypot(tgt.x + 0.5 - p.x, tgt.y + 0.5 - p.y) > 2.4) { if (ax != null && this.world.getT(Math.floor(p.x), Math.floor(p.y)) === T.AGUA_FUNDA) this.dive(p); return; }
+    const def = OBJECTS[tgt.o];
+    // o telhado e as paredes das câmaras seladas não deixam chegar lá dentro
+    if (this.world.getT(tgt.x, tgt.y) === T.CAMARA && this.world.getT(Math.floor(p.x), Math.floor(p.y)) !== T.CAMARA && !lineOfSight(this.world, p.x, p.y, tgt.x + 0.5, tgt.y + 0.5) || isSea(p.y) && this.world.getT(tgt.x, tgt.y) === T.CAMARA && p.z > 2) return; const k = key(tgt.x, tgt.y);
     const m = this.meta.get(k);
     if (m?.lock && m.lock !== p.name && (def.chest || def.door)) return this.notice(p, `Trancado por ${m.lock}`);
     if (def.chest) {
@@ -563,15 +598,17 @@ export class Game {
       } else this.toast(p, 'Ponto de renascimento definido');
       return;
     }
+    if (def.passage) return this.usePassage(p, tgt, def);
+    if (def.tablet || def.lamp || def.seal != null || def.push || def.lever) return this.puzzle(p, tgt, def);
     if (def.loot) {
       if (m?.looted) return this.notice(p, 'Vazio');
-      const got = def.books ? rollBooks(tgt.x, tgt.y, this.world.gen.biome(tgt.x, tgt.y)) : rollLoot(def.loot);
-      if (!def.books && rand() < (def.loot === 'casa' ? 0.12 : 0.3)) got.push(...rollBooks(tgt.x, tgt.y, this.world.gen.biome(tgt.x, tgt.y), def.loot).slice(0, 1));
+      const got = def.books ? rollBooks(tgt.x, tgt.y % WORLD, this.world.gen.biome(tgt.x, tgt.y)) : rollLoot(def.loot);
+      if (!def.books && rand() < (def.loot === 'casa' ? 0.12 : 0.3)) got.push(...rollBooks(tgt.x, tgt.y % WORLD, this.world.gen.biome(tgt.x, tgt.y), def.loot).slice(0, 1));
       const sum = {}; for (const [id, n] of got) sum[id] = (sum[id] || 0) + n;
       for (const id in sum) { this.addItem(p, id, sum[id]); this.toast(p, `+${sum[id]} ${this.items[id].name}`); this.ev('get', id, sum[id]); }
-      this.ev('loot');
+      this.ev('loot', def.loot);
       this.fx.push({ k: 'snd', s: 'pickup', x: p.x, y: p.y });
-      if (tgt.o === O.CAIXOTE) this.setTile(tgt.x, tgt.y, 0, 0);
+      if (def.crate) this.setTile(tgt.x, tgt.y, 0, 0);
       else { this.meta.set(k, { looted: true }); this.world.chunkAt(tgt.x, tgt.y).modified = true; }
       this.giveXP(p, 3); return;
     }
@@ -587,6 +624,134 @@ export class Game {
       if (def.purifier) this.updatePurifiers();
       this.updatePower(); return;
     }
+  }
+  // ======================= Enigmas das ruínas =======================
+  puzzle(p, tgt, def) {
+    const s = this.world.gen.sea.ruinAt(tgt.x, tgt.y); if (!s) return;
+    const at = (q) => [q[0], q[1] + s.oy], get = (q) => this.world.getO(...at(q)), set = (q, o) => { const [x, y] = at(q); this.setTile(x, y, o, OBJECTS[o].hp); }, snd = (n) => this.fx.push({ k: 'snd', s: n, x: tgt.x + 0.5, y: tgt.y + 0.5 });
+    const open = get(s.door) !== O.SELO;
+    if (def.tablet) return p.send({ t: 'note', text: riddle(s) });
+    if (open) return this.notice(p, 'O enigma já foi resolvido');
+    if (def.lamp) {
+      const i = s.lamps.findIndex(q => q[0] === tgt.x && q[1] + s.oy === tgt.y); if (i < 0) return;
+      for (const n of lampNeighbours(i)) set(s.lamps[n], OBJECTS[get(s.lamps[n])].lamp);
+      snd('lamp'); if (s.lamps.every(q => get(q) === O.LUZ_ACESA)) this.solved(p, s); return;
+    }
+    if (def.seal != null) {
+      if (!this.sealN) this.sealN = new Map(); const k = s.x + ',' + (s.y + s.oy), pil = []; for (let j = 0; j < s.h; j++) for (let i = 0; i < s.w; i++) { const c = s.cells[j * s.w + i]; if (c >= '0' && c <= '3') pil[+c] = [s.x + i, s.y + j]; }
+      const lit = pil.filter(q => get(q) >= O.PILAR_PEIXE_ON).length;
+      if (s.order[lit] === def.seal) { set(pil[def.seal], O.PILAR_PEIXE_ON + def.seal); snd('lamp'); if (lit === 3) this.solved(p, s); return; }
+      pil.forEach((q, i) => set(q, O.PILAR_PEIXE + i)); snd('wrong'); this.notice(p, 'Os pilares apagam-se. Alguma coisa acordou.', 'bad'); this.guard(s, 1); return;
+    }
+    if (def.lever) { for (let j = 0; j < s.h; j++) for (let i = 0; i < s.w; i++) { const q = [s.x + i, s.y + j]; if (get(q) === O.ESTATUA) set(q, 0); } for (const q of s.statues) if (!get(q)) set(q, O.ESTATUA); this.unstickAll(); snd('door'); return this.toast(p, 'As estátuas voltaram ao lugar'); }
+    // empurrar a estátua para longe de quem empurra
+    const dx = tgt.x + 0.5 - p.x, dy = tgt.y + 0.5 - p.y, mx = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 0, my = mx ? 0 : Math.sign(dy), nx = tgt.x + mx, ny = tgt.y + my, nt = this.world.getT(nx, ny);
+    if (this.world.getO(nx, ny) || nt !== T.RUINA && nt !== T.PLACA_PESO || [...this.players.values()].some(q => !q.dead && q !== p && Math.abs(q.x - nx - 0.5) < 0.8 && Math.abs(q.y - ny - 0.5) < 0.8)) return this.notice(p, 'Não sai daqui');
+    this.setTile(tgt.x, tgt.y, 0, 0); this.setTile(nx, ny, O.ESTATUA, OBJECTS[O.ESTATUA].hp); snd('push');
+    if (nt === T.PLACA_PESO) snd('lamp');
+    if (s.plates.every(q => get(q) === O.ESTATUA)) this.solved(p, s);
+  }
+  unstickAll() { for (const q of this.players.values()) if (!q.dead && OBJECTS[this.world.getO(Math.floor(q.x), Math.floor(q.y))].push && !(q.z > 1.2)) this.unstick(q); }
+  solved(p, s) {
+    this.setTile(s.door[0], s.door[1] + s.oy, 0, 0);
+    this.fx.push({ k: 'snd', s: 'solved', x: s.door[0], y: s.door[1] + s.oy, shake: 0.006 }, { k: 'break', x: s.door[0] + 0.5, y: s.door[1] + s.oy + 0.5, o: O.SELO });
+    this.broadcast({ t: 'n', text: 'Enigma resolvido! A porta abriu-se.', kind: 'good' });
+    for (const q of this.players.values()) if (Math.hypot(q.x - s.x, q.y - s.y - s.oy) < 40) this.giveXP(q, 60);
+    this.ev('puzzle', s.kind); if (this.stats['puzzle:' + s.kind] === 1) this.ev('puzzlekind', s.kind);
+  }
+  guard(s, n) { for (let i = 0; i < n; i++) { const x = s.x + s.w / 2 + (rand() - 0.5) * 3, y = s.door[1] + s.oy + (s.door[1] > s.y + s.h / 2 ? -6.5 : 6.5); if (!this.world.solid(Math.floor(x), Math.floor(y))) { const z = this.spawnZombie('errante', x, y); if (z) z.aggro = 20; } } }
+
+  // ======================= Água: mergulhar, ar e pesca =======================
+  airMax(p) { let a = AIR; for (const it of p.armor) if (it) a += this.items[it.id]?.air || 0; return a; }
+  dive(p) {
+    const x = Math.floor(p.x), y = Math.floor(p.y) + WORLD * 2;
+    if (OBJECTS[this.world.getO(x, y)].solid && !seaLow(this.world.getO(x, y))) return this.notice(p, 'Aqui não há fundo. Nada mais para dentro.');
+    this.shift(p, 2); p.z = SEA_TOP - 0.7; p.vz = -2; p.send({ t: 'pass', to: 2 }); this.fx.push({ k: 'snd', s: 'splash', x: p.x, y: p.y }); this.ev('visit', 'lago'); this.seaT = Math.min(this.seaT, 3);
+  }
+  surface(p) {
+    const x = Math.floor(p.x), y = Math.floor(p.y) - WORLD * 2, t = this.world.getT(x, y);
+    if (t !== T.AGUA_FUNDA && t !== T.AGUA || this.world.blocked(x, y)) { if (this.tick % 30 === 0) this.notice(p, 'Aqui em cima há terra. Procura água aberta.'); return; }
+    this.shift(p, -2); p.z = p.vz = 0; p.send({ t: 'pass', to: 0 }); this.fx.push({ k: 'snd', s: 'splash', x: p.x, y: p.y });
+  }
+  // muda de camada sem sair do sítio
+  shift(p, n) {
+    if (p.openChest) { p.openChest = null; p.send({ t: 'chestClose' }); } this.trades.cancel(p); p.fishing = null;
+    p.y += n * WORLD; p.kx = p.ky = 0; p.dodgeT = 0; p.lying = false; this.ffDirty = true;
+  }
+  updateWater(p, dt) {
+    const mx = this.airMax(p), sea = isSea(p.y), x = Math.floor(p.x), y = Math.floor(p.y); p.fins = this.items[p.armor[2]?.id]?.fins ? 1 : 0;
+    if (!sea) {
+      p.air = Math.min(mx, p.air + 60 * dt); p.drownT = 0;
+      if (this.world.getT(x, y) === T.AGUA_FUNDA && !p.z) { // nadar cansa; sem forças, vai-se ao fundo
+        p.stamina -= (p.fins ? 1.6 : 3.2) * dt; p.staminaT = 0.3; if (p.stamina < 1) { p.drownT2 = (p.drownT2 || 0) + dt; if (p.drownT2 > 1) { p.drownT2 = 0; this.suffocate(p, 5, 'Estás sem forças para nadar!'); } }
+      }
+      return;
+    }
+    let vent = false; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (OBJECTS[this.world.getO(x + i, y + j)].air) vent = true;
+    if (vent) { if (p.air < mx - 1 && this.tick % 12 === 0) p.send({ t: 'fx', l: [{ k: 'snd', s: 'bubbles' }] }); p.air = Math.min(mx, p.air + 30 * dt); }
+    else if (p.air > 0) { const b = p.air; p.air = Math.max(0, p.air - dt); if (b > 10 && p.air <= 10) { this.notice(p, 'Estás quase sem ar! Sobe ou procura bolhas.', 'bad'); p.send({ t: 'fx', l: [{ k: 'snd', s: 'wrong' }] }); } }
+    else { p.drownT = (p.drownT || 0) + dt; if (p.drownT > 0.5) { p.drownT = 0; this.suffocate(p, 5, 'Estás a afogar-te!'); } }
+    for (const i of [0, 1, 2]) { const it = p.armor[i]; if (it && this.items[it.id].air && this.tick % 40 === 0) this.wear(p, it); }
+    if (p.z >= SEA_TOP - 0.05 && !p.downed) this.surface(p);
+  }
+  suffocate(p, n, text) { if (this.tick % 40 < 11) this.notice(p, text, 'bad'); p.hp -= n; p.lastHit = this.tick; p.send({ t: 'fx', l: [{ k: 'hurt', a: 0.25 }] }); if (p.hp <= 0) { if (p.downed) this.die(p); else this.downOrDie(p); } }
+  // pescar: lançar a linha, esperar, e puxar quando a boia mergulha
+  useRod(p, d) {
+    p.cd = 0.45;
+    if (p.fishing) {
+      const f = p.fishing; p.fishing = null;
+      if (f.bite > 0) return this.landFish(p, d, f); return this.fx.push({ k: 'snd', s: 'reel', x: p.x, y: p.y });
+    }
+    if (isSea(p.y)) return this.notice(p, 'Debaixo de água não dá para pescar à linha');
+    const dist = Math.min(d.range, Math.max(1.5, Math.hypot(p.input.ax - p.x, p.input.ay - p.y))), a = p.input.a; let pos = null;
+    for (let k = dist; k > 0.8 && !pos; k -= 0.5) { const x = p.x + Math.cos(a) * k, y = p.y + Math.sin(a) * k, t = this.world.getT(Math.floor(x), Math.floor(y)); if ((t === T.AGUA || t === T.AGUA_FUNDA) && !this.world.getO(Math.floor(x), Math.floor(y))) pos = { x, y, deep: t === T.AGUA_FUNDA }; }
+    if (!pos) return this.notice(p, 'Aponta para a água');
+    const bait = this.count(p, 'isco') > 0; if (bait) this.remove(p, 'isco', 1);
+    p.fishing = { x: pos.x, y: pos.y, deep: pos.deep, bait, t: (5 + rand() * 9) * d.wait * (bait ? 0.55 : 1), bite: 0 };
+    this.fx.push({ k: 'snd', s: 'cast', x: p.x, y: p.y }); if (!bait) this.toast(p, 'Sem isco: demora mais');
+  }
+  updateFishing(p, dt) {
+    const f = p.fishing; if (!f) return; const it = this.held(p), d = it && this.items[it.id];
+    if (!d || d.kind !== 'rod' || p.downed || Math.hypot(f.x - p.x, f.y - p.y) > d.range + 2) { p.fishing = null; return; }
+    if (f.bite > 0) { f.bite -= dt; if (f.bite <= 0) { f.bite = 0; f.bait = false; f.t = (4 + rand() * 8) * d.wait; this.toast(p, 'O peixe fugiu'); } return; }
+    f.t -= dt; if (f.t <= 0) { f.bite = d.window; this.fx.push({ k: 'snd', s: 'bite_fish', x: f.x, y: f.y }); }
+  }
+  landFish(p, d, f) {
+    const tx = Math.floor(f.x), ty = Math.floor(f.y), id = rollFish(this.world.gen.biome(tx, ty), { deep: f.deep, night: this.phase === 'noite', rot: this.world.rot.isRot(tx, ty), luck: d.luck + (f.bait ? 1 : 0) }), it = this.held(p);
+    this.fx.push({ k: 'snd', s: 'splash', x: f.x, y: f.y }); this.addItem(p, id, 1); this.toast(p, `Pescaste: ${this.items[id].name}`); this.giveXP(p, FISH_XP[id] || 4); this.ev('get', id, 1); this.ev('fish', id);
+    if (this.stats['fish:' + id] === 1 && this.items[id].fish) { this.ev('species', id); this.notice(p, `Espécie nova: ${this.items[id].name}!`, 'good'); }
+    if (it && it.d != null) this.wear(p, it);
+  }
+  // fundo dos lagos: cardumes, medusas, lúcios e afogados
+  seaSpawns(dt) {
+    this.seaT -= dt; if (this.seaT > 0) return; this.seaT = 3;
+    for (const p of this.alivePlayers()) {
+      if (!isSea(p.y)) continue; const c = {}; for (const e of this.entities.values()) if (Math.hypot(e.x - p.x, e.y - p.y) < 40) c[e.type] = (c[e.type] || 0) + 1;
+      const go = (type, n) => { const pos = this.findSpawnPos(12, 22, p, 0); if (pos) for (let i = 0; i < n; i++) { const x = pos.x + (rand() - 0.5) * 2, y = pos.y + (rand() - 0.5) * 2, ok = !this.world.solid(Math.floor(x), Math.floor(y)); (ZT[type] ? this.spawnZombie(type, ok ? x : pos.x, ok ? y : pos.y) : this.spawnAnimal(type, ok ? x : pos.x, ok ? y : pos.y)); } };
+      if ((c.perca || 0) < 9) go('perca', 3 + (rand() * 3 | 0)); if ((c.carpa || 0) < 4) go('carpa', 1 + (rand() * 2 | 0));
+      if ((c.medusa || 0) < 4 && rand() < 0.5) go('medusa', 1 + (rand() * 2 | 0)); if (!c.lucio && rand() < 0.05) go('lucio', 1);
+      if ((c.afogado || 0) < 3 + Math.min(3, this.night * 0.2) && rand() < 0.16 * this.D.count) go('afogado', 1);
+    }
+  }
+  // descer a uma mina ou voltar à superfície (mesmo x, y com o deslocamento do subsolo)
+  usePassage(p, tgt, def) {
+    if (p.openChest) { p.openChest = null; p.send({ t: 'chestClose' }); }
+    this.trades.cancel(p);
+    p.x = tgt.x + 0.5; p.y = tgt.y + 1.5 + def.passage * WORLD;
+    p.kx = p.ky = p.mvx = p.mvy = 0; p.dodgeT = 0; p.lying = false;
+    this.unstick(p); this.ffDirty = true;
+    p.send({ t: 'pass', to: layerOf(p.y) });
+    if (def.passage > 0) { this.ev('visit', 'mina'); this.caveT = Math.max(this.caveT, 6); }
+  }
+  nearestEntrance(p) {
+    const cx = Math.floor(p.x / CHUNK), cy = Math.floor((p.y % WORLD) / CHUNK);
+    let best = null, bd = 1e9;
+    for (let r = 0; r <= 24 && !best; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const e = this.world.gen.caves.entranceIn(cx + dx, cy + dy); if (!e) continue;
+      const d = Math.hypot(e.x - p.x, e.y - p.y % WORLD); if (d < bd) { bd = d; best = e; }
+    }
+    return best;
   }
   useHeld(p, ax, ay) {
     if (p.dead || p.downed) return;
@@ -644,6 +809,7 @@ export class Game {
     const d = this.items[it.id]; if (d.kind !== 'place') return;
     if (Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) > PLAYER.placeReach) return;
     if (!this.canPlace(x, y, d.obj)) return;
+    if (isSea(y) && DRY.has(d.obj)) return this.notice(p, 'Isso não funciona debaixo de água');
     const o = OBJECTS[d.obj];
     let hp = o.hp; const meta = { owner: p.name };
     if (o.solid && !o.station && !o.turret) { const lvl = this.sk(p, 'construtor'); if (lvl) { hp = Math.round(o.hp * (1 + 0.25 * lvl)); meta.mx = hp; } }
@@ -660,9 +826,9 @@ export class Game {
     this.ev('place', it.id);
   }
   canPlace(x, y, obj) {
-    if (x < 0 || y < 0 || x >= WORLD || y >= WORLD) return false;
+    if (x < 0 || y < 0 || x >= WORLD || y >= WORLD_H) return false;
     if (this.world.getO(x, y)) return false;
-    const t = this.world.getT(x, y); if (TERRAIN[t].solid || t === T.AGUA) return false;
+    const t = this.world.getT(x, y); if (TERRAIN[t].solid || t === T.AGUA || t === T.PLACA_PESO || t === T.CAMARA) return false;
     if (OBJECTS[obj].solid) {
       for (const q of this.players.values()) if (!q.dead && Math.abs(q.x - (x + 0.5)) < 0.5 + PLAYER.r && Math.abs(q.y - (y + 0.5)) < 0.5 + PLAYER.r) return false;
       for (const z of this.entities.values()) if (Math.abs(z.x - (x + 0.5)) < 0.5 + z.r && Math.abs(z.y - (y + 0.5)) < 0.5 + z.r) return false;
@@ -704,6 +870,8 @@ export class Game {
     if (d && d.kind === 'place') return; // colocar é feito com 'place' (clique direito ou modo de construção)
     if (d && (d.kind === 'food' || d.kind === 'med' || d.kind === 'misc' || d.kind === 'book')) { if (p.cd <= 0) { this.useHeld(p, inp.ax, inp.ay); p.cd = 0.5; } return; }
     if (p.cd > 0) return;
+    if (d && d.kind === 'rod') { if (p.input.fire && p.rodHeld) return; p.rodHeld = true; return this.useRod(p, d); }
+    if (d && isSea(p.y) && (d.kind === 'ranged' && !d.sub || d.kind === 'throw')) { p.cd = 0.6; return this.notice(p, 'Não funciona debaixo de água. Usa um arpão ou uma arma de mão.'); }
     if (d && d.kind === 'ranged') return this.shoot(p, it, d);
     if (d && d.kind === 'throw') return this.throwMolotov(p, it, d);
     if (d && d.kind === 'ammo' || d && d.kind === 'armor' || d && d.kind === 'res') return this.melee(p, null, HANDS);
@@ -789,6 +957,9 @@ export class Game {
       return this.hitBuilt(p, x, y, o, d);
     }
     if (def.interact && def.loot) { this.interact(p, x + 0.5, y + 0.5); return true; }
+    if (def.passage) { this.notice(p, 'Carrega em E para ' + (def.passage > 0 ? 'descer à mina' : 'subir à superfície')); return false; }
+    if (def.msg) { this.notice(p, def.msg); return false; }
+    if (def.tool === 'none' && o !== O.CORACAO) return false;
     if (def.tool === 'none') { this.notice(p, 'Nada o consegue partir… só um Purificador.'); return false; }
     let dmg;
     if (def.tool === 'pick') {
@@ -816,16 +987,18 @@ export class Game {
     // voltar a crescer
     const mult = 1 + 0.25 * Math.max(0, this.players.size - 1);
     let rg = 0, ro = o;
-    if (o === O.ARVORE) rg = 600; else if (o === O.ROCHA || o === O.PEDRAS) rg = 700; else if (o === O.ARBUSTO || o === O.ERVA_ALTA) rg = 300;
+    if (isUnder(y) && o === O.ROCHA) rg = 0; // nas cavernas o que se escava fica aberto
+    else if (o === O.COGUMELO || o === O.OSTRA || o === O.CORAL) rg = 500; else if (o === O.ALGAS) rg = 240;
+    else if (o === O.ARVORE) rg = 600; else if (o === O.ROCHA || o === O.PEDRAS) rg = 700; else if (o === O.ARBUSTO || o === O.ERVA_ALTA) rg = 300;
     else if (o === O.ARBUSTO_BAGAS) { rg = 240; ro = O.ARBUSTO_BAGAS; } else if (o === O.ERVAS_MED) rg = 400;
     if (rg) this.regrow.push({ x, y, o: ro, t: this.tick + Math.round(rg / mult * TICK_RATE) });
     return true;
   }
   shoot(p, it, d) {
-    if (p.reloadT > 0) return;
+    if (p.reloadT > 0) return; const am = d.ammo;
     if (d.bow) {
-      if (this.count(p, 'flecha') <= 0) { p.cd = 0.4; return this.notice(p, 'Sem flechas'); }
-      this.remove(p, 'flecha', 1);
+      if (this.count(p, am) <= 0) { p.cd = 0.4; return this.notice(p, 'Sem munição: ' + this.items[am].name); }
+      this.remove(p, am, 1);
     } else {
       if (it.a <= 0) { p.cd = 0.3; this.fx.push({ k: 'snd', s: 'click', x: p.x, y: p.y }); return this.startReload(p); }
       it.a--; p.invDirty = true;
@@ -841,9 +1014,9 @@ export class Game {
       if (hit.ent) {
         const crit = rand() < 0.1 * this.sk(p, 'execucao');
         this.hurtEnt(hit.ent, d.dmg * mult * (crit ? 2 : 1), p, Math.cos(a) * 2.5, Math.sin(a) * 2.5, crit);
-        if (d.bow && rand() < 0.5) this.dropItem(hit.x, hit.y, this.newItem('flecha', 1));
+        if (d.bow && rand() < 0.5) this.dropItem(hit.x, hit.y, this.newItem(am, 1));
       } else if (hit.player) this.hurtPlayer(hit.player, d.dmg * 0.5, null);
-      else if (d.bow && rand() < 0.6) this.dropItem(hit.x - Math.cos(a) * 0.4, hit.y - Math.sin(a) * 0.4, this.newItem('flecha', 1));
+      else if (d.bow && rand() < 0.6) this.dropItem(hit.x - Math.cos(a) * 0.4, hit.y - Math.sin(a) * 0.4, this.newItem(am, 1));
       this.fx.push({ k: d.bow ? 'arrow' : 'tracer', x1: ox, y1: oy, x2: hit.x, y2: hit.y });
     }
     this.fx.push({ k: 'snd', s: 'shot_' + it.id, x: p.x, y: p.y, shake: d.bow ? 0 : d.pellets ? 0.012 : 0.005 });
@@ -852,9 +1025,10 @@ export class Game {
   }
   raycast(x, y, a, range, shooter) {
     const dx = Math.cos(a), dy = Math.sin(a); const step = 0.2;
+    const ox = Math.floor(x), oy = Math.floor(y); // em cima de um caixote, o próprio caixote não trava a bala
     for (let t = 0; t < range; t += step) {
       const px = x + dx * t, py = y + dy * t;
-      if (this.world.solid(Math.floor(px), Math.floor(py))) return { x: px, y: py };
+      if ((Math.floor(px) !== ox || Math.floor(py) !== oy) && this.world.blocked(Math.floor(px), Math.floor(py))) return { x: px, y: py };
       for (const z of this.queryEnts(px, py, 1.2)) if (Math.hypot(z.x - px, z.y - py) < z.r + 0.08) return { x: px, y: py, ent: z };
       if (this.opts.friendlyFire && shooter) for (const q of this.players.values()) if (q !== shooter && !q.dead && Math.hypot(q.x - px, q.y - py) < PLAYER.r) return { x: px, y: py, player: q };
     }
@@ -908,8 +1082,7 @@ export class Game {
   hurtPlayer(p, dmg, src, bite = false) {
     if (p.dead || p.dodgeT > 0) return;
     if (p.lying) p.lying = false;
-    const ar = p.armor[1]; let red = 0;
-    if (ar) { red = this.items[ar.id].red; this.wear(p, ar); }
+    let red = 0; for (const ar of [...p.armor]) if (ar) { red += this.items[ar.id].red || 0; if (!this.items[ar.id].air && !this.items[ar.id].fins) this.wear(p, ar); } red = Math.min(0.75, red);
     dmg *= (1 - red) * this.D.dmg;
     if (p.downed) { p.downedT -= 3; return; }
     p.hp -= dmg; p.lastHit = this.tick;
@@ -940,6 +1113,7 @@ export class Game {
   }
   die(p) {
     if (p.dead) return;
+    this.trades.cancel(p, 'A troca foi cancelada.');
     p.dead = true; p.deadT = 4; p.downed = false; p.lying = false; p.hp = 0; this.ev('die');
     const items = [...p.inv.slice(0, p.invSize), ...p.armor].filter(Boolean);
     if (p.backpack) { this.drops.delete(p.backpack); }
@@ -957,7 +1131,7 @@ export class Game {
   }
   respawn(p) {
     p.dead = false; p.hp = 100; p.hunger = Math.max(p.hunger, 70); p.stamina = this.maxStamina(p); p.infection = 0;
-    p.kx = p.ky = 0; p.dodgeT = 0;
+    p.kx = p.ky = 0; p.dodgeT = 0; p.fishing = null; p.air = this.airMax(p);
     if (p.bed && OBJECTS[this.world.getO(p.bed.x, p.bed.y)].bed) { p.x = p.bed.x + 0.5; p.y = p.bed.y + 0.5; }
     else { if (p.bed) this.notice(p, 'A tua cama foi destruída'); p.bed = null; p.x = this.spawn.x; p.y = this.spawn.y; }
     this.unstick(p); this.giveStarterIfEmpty(p); p.invDirty = true;
@@ -976,6 +1150,7 @@ export class Game {
 
   // ======================= Entidades =======================
   spawnZombie(type, x, y, opts = {}) {
+    if (isSea(y)) { if (type === 'rei') return null; type = 'afogado'; }
     const def = ZT[type]; if (!def) return null;
     const n = this.night;
     const pmult = this.players.size;
@@ -1042,14 +1217,14 @@ export class Game {
     const ph = this.phase;
     const tx = Math.floor(z.x), ty = Math.floor(z.y);
     // ao amanhecer ardem
-    if ((ph === 'amanhecer' || ph === 'dia') && !def.boss && z.night && !this.world.rot.isRot(tx, ty) && !this.finale) { z.hp -= 4 * dt; z.burn = true; if (z.hp <= 0) { this.killEnt(z, null); return; } }
+    if ((ph === 'amanhecer' || ph === 'dia') && !def.boss && z.night && !isUnder(ty) && !this.world.rot.isRot(tx, ty) && !this.finale) { z.hp -= 4 * dt; z.burn = true; if (z.hp <= 0) { this.killEnt(z, null); return; } }
     if ((z.groanT -= dt) <= 0) { z.groanT = 5 + rand() * 9; this.fx.push({ k: 'snd', s: 'groan_' + z.type, x: z.x, y: z.y }); }
     const np = this.nearestPlayer(z.x, z.y);
     if (!np) return;
     let target = np.p, dist = np.d;
     // Armadura da Podridão: os Errantes ignoram-te
     const stealth = target.armor[1] && this.items[target.armor[1].id]?.stealth && z.type === 'errante';
-    const detect = 13 * (1 - 0.15 * this.sk(target, 'furtivo')) * (this.phase === 'noite' ? 1.8 : 1);
+    const detect = 13 * (1 - 0.15 * this.sk(target, 'furtivo')) * (this.phase === 'noite' && !isUnder(ty) ? 1.8 : 1);
     const hunting = !stealth && (z.night || z.aggro > 0 || dist < detect || def.boss);
     let sp = z.speed;
     const t0 = TERRAIN[this.world.getT(tx, ty)]; if (t0.slow) sp *= t0.slow;
@@ -1063,7 +1238,7 @@ export class Game {
       else if (z.wander != null) { mx = Math.cos(z.wander) * 0.4; my = Math.sin(z.wander) * 0.4; }
     } else {
       // Cuspidor: fica à distância e cospe
-      if (def.ranged && dist < 7 && lineOfSight(this.world, z.x, z.y, target.x, target.y)) {
+      if (def.ranged && dist < 7 && lineOfSight(this.world, z.x, z.y, target.x, target.y, true)) {
         z.spitT -= dt;
         if (z.spitT <= 0) {
           z.spitT = 2.4; const a = Math.atan2(target.y - z.y, target.x - z.x);
@@ -1148,8 +1323,11 @@ export class Game {
     if (a.stun > 0) { a.stun -= dt; return; }
     if (a.cd > 0) a.cd -= dt;
     const np = this.nearestPlayer(a.x, a.y, false);
-    let mx = 0, my = 0, sp = a.speed * 0.3;
-    if (np && np.d < 7 || a.aggro > 0) {
+    let mx = 0, my = 0, sp = a.speed * 0.3; const sea = a.def.fish;
+    if (a.def.sting) { // a medusa anda à deriva e queima quem lhe toca
+      if (np && np.d < a.r + PLAYER.r + 0.25 && a.cd <= 0) { a.cd = 1.5; this.hurtPlayer(np.p, a.def.sting, null); this.fx.push({ k: 'snd', s: 'zap', x: a.x, y: a.y }); }
+    } else if (a.def.hunter && np && np.d < a.def.hunter && a.aggro <= 0 && lineOfSight(this.world, a.x, a.y, np.p.x, np.p.y)) a.aggro = 4;
+    if (!a.def.sting && (np && np.d < (sea ? 3.2 : 7) && !a.def.hunter || a.aggro > 0)) {
       if (a.aggro > 0) a.aggro -= dt;
       if (a.def.aggressive && a.aggro > 0 && np) {
         mx = np.p.x - a.x; my = np.p.y - a.y; sp = a.speed;
@@ -1160,6 +1338,7 @@ export class Game {
       if (a.wander != null) { mx = Math.cos(a.wander); my = Math.sin(a.wander); }
     }
     const l = Math.hypot(mx, my);
+    if (sea && l < 0.01) a.wt = 0;
     if (l > 0.01) { collideMove(this.world, a, mx / l * sp * dt, my / l * sp * dt, a.r); a.a = Math.atan2(my, mx); }
   }
 
@@ -1211,6 +1390,7 @@ export class Game {
       if (this.nightPlan?.blood) for (const p of this.alivePlayers()) { this.addItem(p, 'balas', 5); this.addItem(p, 'ligadura', 1); this.toast(p, 'Recompensa da Lua de Sangue'); }
     }
     this.nightPlan = null;
+    for (const z of this.entities.values()) if (z.kind === 'z' && z.night && isUnder(z.y)) z.night = false; // debaixo da terra não ardem: ficam a vaguear
     this.rollDaily(true);
     // purificadores gastam combustível
     for (const k of this.purifiers) { const m = this.meta.get(k); if (m) { m.fuel = Math.max(0, (m.fuel || 0) - 1); } }
@@ -1236,7 +1416,7 @@ export class Game {
     pl.acc += pl.total / dur * dt;
     if (pl.boss && !pl.bossDone && this.alivePlayers().length) {
       const pos = this.findSpawnPos(26, 34);
-      if (pos) { const b = this.spawnZombie('rei', pos.x, pos.y); b.night = true; pl.bossDone = true; this.broadcast({ t: 'n', text: 'O REI DA PODRIDÃO ACORDOU!', kind: 'blood', snd: 'roar' }); }
+      if (pos && !isSea(pos.y)) { const b = this.spawnZombie('rei', pos.x, pos.y); b.night = true; pl.bossDone = true; this.broadcast({ t: 'n', text: 'O REI DA PODRIDÃO ACORDOU!', kind: 'blood', snd: 'roar' }); }
     }
     // hordas: grupos que nascem juntos a intervalos
     pl.waveT = (pl.waveT ?? 4) - dt;
@@ -1271,7 +1451,21 @@ export class Game {
     const n = 1 + (rand() * (inRot ? 4 : 2.5) | 0);
     for (let i = 0; i < n; i++) this.spawnZombie(inRot && this.night >= 3 && rand() < 0.3 ? 'corredor' : 'errante', pos.x + rand() * 2, pos.y + rand() * 2);
   }
-  findSpawnPos(r0, r1, who) {
+  // nas cavernas está sempre escuro: vão aparecendo mortos-vivos à volta de quem lá anda
+  caveSpawns(dt) {
+    this.caveT -= dt; if (this.caveT > 0) return;
+    this.caveT = (10 + rand() * 8) / this.D.count;
+    const n = this.night;
+    for (const p of this.alivePlayers()) {
+      if (layerOf(p.y) !== 1) continue;
+      let near = 0; for (const e of this.entities.values()) if (e.kind === 'z' && Math.hypot(e.x - p.x, e.y - p.y) < 45) near++;
+      if (near >= 7) continue;
+      const pos = this.findSpawnPos(13, 24, p, 4); if (!pos || lineOfSight(this.world, pos.x, pos.y, p.x, p.y)) continue;
+      const k = 1 + (rand() * Math.min(3, 1.5 + n * 0.1) | 0);
+      for (let i = 0; i < k; i++) { const r = rand(); this.spawnZombie(r < 0.55 ? 'rastejante' : n >= 8 && r < 0.65 ? 'escavador' : n >= 6 && r < 0.72 ? 'cuspidor' : 'errante', pos.x, pos.y); }
+    }
+  }
+  findSpawnPos(r0, r1, who, lit = 14) {
     const alive = this.alivePlayers(); if (!alive.length) return null;
     for (let k = 0; k < 14; k++) {
       const p = who || alive[(rand() * alive.length) | 0];
@@ -1280,7 +1474,7 @@ export class Game {
       const tx = Math.floor(x), ty = Math.floor(y);
       if (this.world.solid(tx, ty) || this.world.getT(tx, ty) === T.AGUA) continue;
       if (alive.some(q => Math.hypot(q.x - x, q.y - y) < r0 - 1)) continue;
-      if (this.isLit(tx, ty, 14)) continue; // pelo menos ~20 blocos de qualquer luz
+      if (this.isLit(tx, ty, lit)) continue; // pelo menos ~20 blocos de qualquer luz
       return { x: tx + 0.5, y: ty + 0.5 };
     }
     return null;
@@ -1288,7 +1482,7 @@ export class Game {
   spawnAnimals(dt) {
     this.animalT -= dt; if (this.animalT > 0) return; this.animalT = 8;
     if (this.phase !== 'dia') return;
-    let n = 0; for (const e of this.entities.values()) if (e.kind === 'a') n++;
+    let n = 0; for (const e of this.entities.values()) if (e.kind === 'a' && !e.def.fish) n++;
     if (n >= 6 * this.players.size) return;
     const pos = this.findSpawnPos(18, 30); if (!pos) return;
     const b = this.world.gen.biome(Math.floor(pos.x), Math.floor(pos.y));
@@ -1354,7 +1548,7 @@ export class Game {
       const nx = pr.x + pr.vx * dt, ny = pr.y + pr.vy * dt;
       if (pr.k === PROJ.acido) {
         const tx = Math.floor(nx), ty = Math.floor(ny);
-        if (this.world.solid(tx, ty)) { pr.t = 0; if (OBJECTS[this.world.getO(tx, ty)].built) this.damageTile(tx, ty, 40); this.fx.push({ k: 'acid', x: nx, y: ny }); continue; }
+        if (this.world.blocked(tx, ty) && ![...this.players.values()].some(p => p.z > 0 && Math.floor(p.x) === tx && Math.floor(p.y) === ty)) { pr.t = 0; if (OBJECTS[this.world.getO(tx, ty)].built) this.damageTile(tx, ty, 40); this.fx.push({ k: 'acid', x: nx, y: ny }); continue; }
         for (const p of this.players.values()) if (!p.dead && Math.hypot(p.x - nx, p.y - ny) < PLAYER.r + 0.2) { this.hurtPlayer(p, pr.dmg, null); this.addInfection(p, 3); pr.t = 0; this.fx.push({ k: 'acid', x: nx, y: ny }); break; }
       }
       pr.x = nx; pr.y = ny;
@@ -1395,7 +1589,7 @@ export class Game {
     if (!this.finale) return;
     const f = this.finale;
     if (!OBJECTS[this.world.getO(f.x, f.y)].purifier) { this.finale = null; this.nightPlan = null; this.broadcast({ t: 'n', text: 'O Purificador foi destruído…', kind: 'bad' }); return; }
-    f.t -= dt;
+    if (this.alivePlayers().some(p => !isUnder(p.y))) f.t -= dt; // escondidos nas cavernas não conta
     if (this.tick % 10 === 0 && this.countZ() < this.maxActive()) for (let i = 0; i < Math.ceil(this.players.size * 1.5); i++) { const pos = this.findSpawnPos(18, 30); if (pos) { const z = this.spawnZombie(this.nightTypes(), pos.x, pos.y); if (z) z.night = true; } }
     if (f.t <= 0) {
       this.finale = null; this.nightPlan = null; this.victory = true;
@@ -1431,7 +1625,11 @@ export class Game {
     for (const e of [...this.entities.values()]) {
       if (e.dead) continue;
       const np = this.nearestPlayer(e.x, e.y);
-      if (!np || np.d > 110) { this.entities.delete(e.id); continue; }
+      if (!np || np.d > 110) {
+        // o chefe não desaparece por alguém se afastar ou descer a uma mina: volta a apanhar o grupo
+        if (e.def.boss) { if (this.tick % 20 === 0) { const pos = this.findSpawnPos(24, 34); if (pos && !isSea(pos.y)) { e.x = pos.x; e.y = pos.y; } } continue; }
+        this.entities.delete(e.id); continue;
+      }
       if (e.kind === 'z') this.updateZombie(e, dt); else this.updateAnimal(e, dt);
     }
     // separação ligeira entre zombies (só visual/qualidade)
@@ -1442,6 +1640,8 @@ export class Game {
     this.updateProjectiles(dt);
     this.updateStructures(dt);
     this.spawnAnimals(dt);
+    this.caveSpawns(dt); this.seaSpawns(dt);
+    this.trades.update();
     this.updateRegrow();
     this.updateRot(dt);
     this.updateHealing();
@@ -1475,12 +1675,16 @@ export class Game {
       if (inp.fire) fired = true; // um clique curto num input intermédio também conta
       if (p.lying && (inp.mx || inp.my)) p.lying = false;
       const r = stepPlayer(p, inp, this.world, dt);
-      if (r.ran) ran = true;
+      if (r.ran) ran = true; if (!inp.fire) p.rodHeld = false;
       if (r.dodged) { p.stamina -= PLAYER.dodgeCost; p.staminaT = 0.6; this.fx.push({ k: 'snd', s: 'dodge', x: p.x, y: p.y }); }
+      if (r.jumped) { p.stamina -= PLAYER.jumpCost; p.staminaT = Math.max(p.staminaT || 0, 0.3); this.fx.push({ k: 'snd', s: 'jump', x: p.x, y: p.y }); }
       p.lastSeq = inp.s;
       p.input = inp; p.a = inp.a;
     }
-    if (p.x < 1) p.x = 1; if (p.y < 1) p.y = 1; if (p.x > WORLD - 1) p.x = WORLD - 1; if (p.y > WORLD - 1) p.y = WORLD - 1;
+    if (p.x < 1) p.x = 1; if (p.y < 1) p.y = 1; if (p.x > WORLD - 1) p.x = WORLD - 1; 
+    // cada camada tem os seus limites
+    p.y = Math.min(p.y, (layerOf(p.y) + 1) * WORLD - 1);
+    this.updateWater(p, dt); this.updateFishing(p, dt); if (p.dead) return;
     if (!q.length && (p.kx || p.ky)) stepPlayer(p, { mx: 0, my: 0 }, this.world, dt);
     // estados
     if (p.cd > 0) p.cd -= dt;
@@ -1555,7 +1759,7 @@ export class Game {
       return {
         id: p.id, n: p.name, x: +p.x.toFixed(3), y: +p.y.toFixed(3), a: +p.a.toFixed(2), hp: Math.round(p.hp), c: p.color,
         it: it ? it.id : null, f: (p.downed ? 1 : 0) | (p.dead ? 2 : 0) | (p.lying ? 4 : 0) | (p.dodgeT > 0 ? 8 : 0) | (p.reloadT > 0 ? 16 : 0) | (p.buffT > 0 ? 32 : 0),
-        dt: p.downed ? Math.ceil(p.downedT) : 0, rv: p.reviveT > 0 ? p.reviveT : 0,
+        dt: p.downed ? Math.ceil(p.downedT) : 0, rv: p.reviveT > 0 ? p.reviveT : 0, ...(p.z > 0 ? { z: +p.z.toFixed(2) } : {}), ...(p.fishing ? { fb: [+p.fishing.x.toFixed(2), +p.fishing.y.toFixed(2), p.fishing.bite > 0 ? 1 : 0] } : {}), ...(p.armor[0]?.id === 'mascara' || p.armor[1] && this.items[p.armor[1].id].air ? { dv: (p.armor[0]?.id === 'mascara' ? 1 : 0) | (p.armor[1] && this.items[p.armor[1].id].air ? 2 : 0) } : {}),
       };
     });
     // FX filtrados por distância
@@ -1570,12 +1774,16 @@ export class Game {
       let sent = 0;
       for (let r = 0; r <= ACTIVE_CHUNK_RADIUS && sent < 6; r++) for (let dy = -r; dy <= r && sent < 6; dy++) for (let dx = -r; dx <= r && sent < 6; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-        const cx = pcx + dx, cy = pcy + dy; if (cx < 0 || cy < 0 || cx >= CHUNKS || cy >= CHUNKS) continue;
+        const cx = pcx + dx, cy = pcy + dy; if (cx < 0 || cy < 0 || cx >= CHUNKS || cy >= CHUNKS_H) continue;
         const k = chunkKey(cx, cy); if (p.sentChunks.has(k)) continue;
+        if (cy < CHUNKS && !isUnder(p.y)) p.explored[k >> 3] |= 1 << (k & 7);
         const c = this.world.ensure(cx, cy); sendBin(p, encodeChunk(c)); p.sentChunks.add(k); sent++;
         if (!p.welcomedChunks) p.welcomedChunks = 0; p.welcomedChunks++;
       }
       for (const k of p.sentChunks) { const cx = k % CHUNKS, cy = (k / CHUNKS) | 0; if (Math.abs(cx - pcx) > ACTIVE_CHUNK_RADIUS + 2 || Math.abs(cy - pcy) > ACTIVE_CHUNK_RADIUS + 2) p.sentChunks.delete(k); }
+      // nas cavernas só fica no mapa o que está mesmo à volta
+      const top = layerOf(p.y) * CHUNKS; if (top && this.tick % 10 === 0) for (let cy = Math.max(top, pcy - 1); cy <= Math.min(top + CHUNKS - 1, pcy + 1); cy++) for (let cx = Math.max(0, pcx - 1); cx <= Math.min(CHUNKS - 1, pcx + 1); cx++) { const k = chunkKey(cx, cy); p.explored[k >> 3] |= 1 << (k & 7); }
+      if (p.mapQ.length) this.sendMap(p, sendBin);
       if (tileList.length) {
         const mine = [];
         for (let i = 0; i < tileList.length; i += 4) if (p.sentChunks.has(chunkKey((tileList[i] / CHUNK) | 0, (tileList[i + 1] / CHUNK) | 0))) mine.push(tileList[i], tileList[i + 1], tileList[i + 2], tileList[i + 3]);
@@ -1583,7 +1791,8 @@ export class Game {
       }
       const me = {
         x: p.x, y: p.y, ack: p.lastSeq, hp: +p.hp.toFixed(1), hu: +p.hunger.toFixed(1), st: +p.stamina.toFixed(1), in: +p.infection.toFixed(1),
-        ms: this.maxStamina(p), dT: +p.dodgeT.toFixed(3), dX: p.dodgeX, dY: p.dodgeY, kx: +p.kx.toFixed(3), ky: +p.ky.toFixed(3), vx: +(p.mvx || 0).toFixed(3), vy: +(p.mvy || 0).toFixed(3),
+        ms: this.maxStamina(p), dT: +p.dodgeT.toFixed(3), dX: p.dodgeX, dY: p.dodgeY, kx: +p.kx.toFixed(3), ky: +p.ky.toFixed(3), vx: +(p.mvx || 0).toFixed(3), vy: +(p.mvy || 0).toFixed(3), z: +(p.z || 0).toFixed(4), vz: +(p.vz || 0).toFixed(4),
+        ...(isSea(p.y) || p.air < this.airMax(p) ? { o2: +p.air.toFixed(1), om: this.airMax(p) } : {}), ...(p.fins ? { fn: 1 } : {}),
         rl: p.reloadT > 0 ? +(1 - p.reloadT / p.reloadTotal).toFixed(2) : 0, vac: p.vaccine, rot: this.world.rot.isRot(Math.floor(p.x), Math.floor(p.y)) ? 1 : 0,
         rv: p.reviveT > 0 ? +(p.reviveT / (4 * (1 - 0.25 * this.sk(p, 'socorrista')))).toFixed(2) : 0, oc: p.openChest,
       };
@@ -1603,6 +1812,16 @@ export class Game {
     if (this.questsDirty && this.tick % 5 === 0) { this.questsDirty = false; this.broadcast(this.questState()); }
     if (this.achDirty && this.tick % 20 === 0) { this.achDirty = false; this.broadcast(this.achState()); }
     if (this.rotDirty) { this.rotDirty = false; this.broadcast({ t: 'rot', rot: this.world.rot.state() }); }
+  }
+  // mapa revelado noutras sessões: os chunks alterados seguem por inteiro; os outros o cliente gera-os pela seed
+  sendMap(p, sendBin) {
+    const same = []; let sent = 0;
+    while (p.mapQ.length && sent < 3 && same.length < 400) {
+      const k = p.mapQ.pop(); const c = this.world.chunks.get(k), s = this.world.saved.get(k);
+      if (c ? c.modified : s) { const buf = encodeChunk(c || { cx: k % CHUNKS, cy: (k / CHUNKS) | 0, t: s.t, o: s.o, h: s.h }); new DataView(buf).setUint8(0, 3); sendBin(p, buf); sent++; }
+      else same.push(k);
+    }
+    if (same.length) p.send({ t: 'mapg', l: same });
   }
   encodeEntities(p) {
     const list = [];
@@ -1629,7 +1848,7 @@ export class Game {
   }
   welcome(p) {
     return {
-      t: 'welcome', id: p.id, seed: this.world.seed, name: this.opts.name, ver: VERSION, time: this.timeInfo(), rot: this.world.rot.state(),
+      t: 'welcome', id: p.id, map: Buffer.from(p.explored).toString('base64'), seed: this.world.seed, name: this.opts.name, ver: VERSION, time: this.timeInfo(), rot: this.world.rot.state(),
       spawn: this.spawn, rec: [...this.unlocked], diff: this.opts.difficulty, ff: this.opts.friendlyFire, hc: this.opts.hardcore, pw: [...this.powered].filter(k => this.holofotes.has(k)),
     };
   }
@@ -1637,6 +1856,7 @@ export class Game {
   // ======================= Gravação =======================
   save() {
     if (!this.opts.savePath) return;
+    for (const p of this.players.values()) this.trades.cancel(p, 'Troca cancelada: o mundo está a ser gravado.'); // nada pode ficar a meio
     for (const p of this.players.values()) this.savePlayer(p);
     const chunks = {};
     for (const [k, c] of this.world.chunks) if (c.modified) chunks[k] = { t: Buffer.from(c.t).toString('base64'), o: Buffer.from(c.o).toString('base64'), h: Buffer.from(c.h.buffer, c.h.byteOffset, c.h.byteLength).toString('base64') };
@@ -1681,7 +1901,7 @@ export class Game {
         for (let i = 0; i < CHUNK * CHUNK; i++) {
           const o = s.o[i]; if (!o) continue; const def = OBJECTS[o];
           const x = cx * CHUNK + (i % CHUNK), y = cy * CHUNK + ((i / CHUNK) | 0); const kk = key(x, y);
-          if (def.built) this.built.add(kk); if (def.light) this.lights.add(kk); if (def.turret) this.turrets.add(kk);
+          if (def.built) this.built.add(kk); if (def.light && !def.natural) this.lights.add(kk); if (def.turret) this.turrets.add(kk);
           if (def.generator) this.generators.add(kk); if (def.purifier) this.purifiers.add(kk); if (o === O.HOLOFOTE) this.holofotes.add(kk);
           if (s.h[i] < def.hp) this.damaged.set(kk, -1e9); // recupera depois de carregar
         }

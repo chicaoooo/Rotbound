@@ -35,6 +35,11 @@ async function createWindow() {
     width: 1366, height: 820, minWidth: 960, minHeight: 600, backgroundColor: '#000000', title: 'Rotbound', icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
+  // a página do jogo só pode pedir o microfone (chat de voz), prender o rato e pôr-se em ecrã inteiro
+  const mic = (perm, d) => perm === 'media' && !(d?.mediaTypes || []).includes('video') && d?.mediaType !== 'video';
+  const GAME = new Set(['pointerLock', 'fullscreen']); // rato preso ao centro e ecrã inteiro
+  win.webContents.session.setPermissionRequestHandler((wc, perm, cb, d) => cb(GAME.has(perm) || mic(perm, d)));
+  win.webContents.session.setPermissionCheckHandler((wc, perm, origin, d) => GAME.has(perm) || mic(perm, d));
   Menu.setApplicationMenu(null);
   win.setIcon(ICON);
   win.webContents.on('before-input-event', (e, input) => {
@@ -65,6 +70,7 @@ ipcMain.handle('host:start', async (e, o) => {
   }
 });
 ipcMain.handle('host:openLan', async (e, o) => host ? host.openLan(o) : { ok: false, error: 'Não há nenhum mundo aberto.' });
+ipcMain.handle('host:openNet', async (e, o) => host ? host.openNet(o) : { ok: false, error: 'Não há nenhum mundo aberto.' });
 ipcMain.handle('host:stop', async () => { if (host) { const h = host; host = null; await h.close(); } return true; });
 ipcMain.handle('lan:list', () => listener ? listener.list() : []);
 ipcMain.handle('saves:list', () => {
