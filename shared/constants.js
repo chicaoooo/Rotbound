@@ -1,5 +1,5 @@
 // Rotbound — constantes partilhadas entre anfitrião (simulação) e clientes (ecrã).
-export const VERSION = '0.6.0';
+export const VERSION = '0.8.0';
 export const TILE = 32;            // píxeis por bloco
 export const CHUNK = 32;           // blocos por chunk
 export const WORLD = 2048;         // blocos por lado
@@ -7,11 +7,17 @@ export const CHUNKS = WORLD / CHUNK;
 export const CENTER = WORLD / 2;
 // As camadas ficam na mesma grelha, cada uma WORLD blocos abaixo da anterior:
 // 0 = superfície, 1 = subsolo (caves.js), 2 = fundo dos lagos (sea.js)
-export const WORLD_H = WORLD * 3;
-export const CHUNKS_H = CHUNKS * 3;
-export const layerOf = (y) => y < WORLD ? 0 : y < WORLD * 2 ? 1 : 2;
-export const isUnder = (y) => y >= WORLD;      // qualquer camada que não seja a superfície
-export const isSea = (y) => y >= WORLD * 2;    // debaixo de água
+export const WORLD_H = WORLD * 5;      // superfície, cavernas, fundo dos lagos, 1.º andar e 2.º andar
+export const CHUNKS_H = CHUNKS * 5;
+export const layerOf = (y) => y < WORLD ? 0 : Math.min(4, Math.floor(y / WORLD));
+export const isUp = (y) => y >= WORLD * 3;     // andares de cima das casas
+export const levelOf = (l) => l > 2 ? l - 2 : 0; // andar a que corresponde a camada
+export const openAir = (l) => !l || l > 2;     // a rua e os andares veem-se uns aos outros
+export const FLOOR_H = 2.7;                    // altura de um andar
+// y no referencial de outra camada, quando as duas são rua ou andares
+export const relY = (y, my) => { const a = layerOf(y), b = layerOf(my); return a !== b && openAir(a) && openAir(b) ? y + (b - a) * WORLD : y; };
+export const isUnder = (y) => y >= WORLD && y < WORLD * 3;      // qualquer camada que não seja a superfície
+export const isSea = (y) => y >= WORLD * 2 && y < WORLD * 3;    // debaixo de água
 export const TICK_RATE = 20;       // ticks de simulação por segundo
 export const DT = 1 / TICK_RATE;
 export const ACTIVE_CHUNK_RADIUS = 3;
@@ -92,7 +98,7 @@ export const O = {
   TABULETA: 66, LUZ_APAGADA: 67, LUZ_ACESA: 68, ESTATUA: 69, ALAVANCA: 70,
   PILAR_PEIXE: 71, PILAR_LUA: 72, PILAR_SOL: 73, PILAR_ANCORA: 74, PILAR_PEIXE_ON: 75, PILAR_LUA_ON: 76, PILAR_SOL_ON: 77, PILAR_ANCORA_ON: 78,
   TRIGO_1: 79, TRIGO_2: 80, TRIGO_3: 81, CENOURA_1: 82, CENOURA_2: 83, CENOURA_3: 84, TOMATE_1: 85, TOMATE_2: 86, TOMATE_3: 87, BATATA_1: 88, BATATA_2: 89, BATATA_3: 90,
-  VEDACAO: 91, CANCELA: 92, CANCELA_ABERTA: 93, FOGUEIRA_APAGADA: 94, MERCADOR: 95, CAIXA_AEREA: 96,
+  VEDACAO: 91, CANCELA: 92, CANCELA_ABERTA: 93, FOGUEIRA_APAGADA: 94, MERCADOR: 95, CAIXA_AEREA: 96, ESCADA_CASA: 97, ESCADA_TOPO: 98, JANELA: 99, CARRO_AVARIADO: 100,
 };
 
 export const OBJECTS = [];
@@ -130,6 +136,10 @@ def(O.PLACA, { name: 'Nota de sobrevivente', hp: 10, solid: false, interact: tru
 
 // cavernas
 def(O.ENTRADA_MINA, { name: 'Entrada de mina', hp: 1000, tool: 'none', interact: true, passage: 1 });
+def(O.ESCADA_CASA, { name: 'Escada', hp: 150, solid: true, built: true, item: 'escada_casa', interact: true, stair: 1, noDig: true, repair: 'madeira' });
+def(O.ESCADA_TOPO, { name: 'Escada para baixo', hp: 1000, solid: true, tool: 'none', interact: true, stair: -1 });
+def(O.JANELA, { name: 'Janela', hp: 90, solid: true, built: true, item: 'janela', see: true, repair: 'madeira' }); // não deixa passar, mas vê-se e dispara-se através dela
+def(O.CARRO_AVARIADO, { name: 'Carro avariado', hp: 400, solid: true, tool: 'none', interact: true, wreck: true });
 def(O.ESCADA, { name: 'Escada para a superfície', hp: 1000, tool: 'none', interact: true, passage: -1, light: 4, lightColor: 0xbfd8ff, natural: true });
 def(O.ROCHA_FUNDA, { name: 'Rocha funda', hp: 90, solid: true, tool: 'pick', tier: 1, drops: [['pedra', 2, 1]] });
 def(O.COGUMELO, { name: 'Cogumelos luminosos', hp: 3, drops: [['cogumelo', 1, 1], ['cogumelo', 1, 0.5]], light: 2.6, lightColor: 0x50d8ff, natural: true });
@@ -240,6 +250,8 @@ export const ANIMALS = {
   galinha: { id: 28, name: 'Galinha', hp: 8, speed: 3, r: 0.22, farm: true, drops: [['carne_crua', 1, 1]] },
   ovelha: { id: 29, name: 'Ovelha', hp: 30, speed: 2.8, r: 0.4, farm: true, drops: [['carne_crua', 2, 1], ['la', 1, 0.7]] },
   vaca: { id: 30, name: 'Vaca', hp: 60, speed: 2.4, r: 0.5, farm: true, drops: [['carne_crua', 5, 1], ['tecido', 2, 0.6]] },
+  cao: { id: 31, name: 'Cão vadio', hp: 70, speed: 7, r: 0.28, drops: [] }, // estes dois são geridos por server/people.js
+  sobrevivente: { id: 32, name: 'Sobrevivente', hp: 120, speed: 5, r: 0.3, drops: [] },
 };
 export const ANIMAL_BY_ID = Object.fromEntries(Object.entries(ANIMALS).map(([k, v]) => [v.id, k]));
 

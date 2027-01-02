@@ -1,6 +1,6 @@
 // Cena do Phaser: desenha o estado (mundo, entidades, efeitos) e recolhe os inputs.
 // O Phaser só desenha; a simulação corre no anfitrião (com previsão local do próprio movimento).
-import { TILE, CHUNK, CHUNKS, WORLD, isUnder, isSea, layerOf, DT, OBJECTS, TERRAIN, O, T, ZT, ZT_BY_ID, ANIMAL_BY_ID, PROJ, PLAYER, PLAYER_COLORS, darknessAt, hash2 } from '../shared/constants.js';
+import { TILE, CHUNK, CHUNKS, WORLD, relY, levelOf, isUp, FLOOR_H, isUnder, isSea, layerOf, DT, OBJECTS, TERRAIN, O, T, ZT, ZT_BY_ID, ANIMAL_BY_ID, PROJ, PLAYER, PLAYER_COLORS, darknessAt, hash2 } from '../shared/constants.js';
 import { stepPlayer } from '../shared/world.js';
 import * as audio from './audio.js';
 import { EDGE_ORDER, CAVE_ORE } from './art.js';
@@ -27,6 +27,7 @@ function walkFrame(a, x, y, now) {
 export function snapZoom(z) { return Math.max(0.5, Math.min(1.75, Math.round(z * TILE) / TILE)); }
 export const MAP_MAX = 14; // píxeis por bloco: abaixo disto a vista 2D passa a mapa do mundo
 
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 export function makeScene(G) {
   // para a frente e para o lado, de -1 a 1: as teclas, ou o manípulo de toque
   const axes = () => { const k = G.keys, s = G.stick; return s ? [s.f, s.d] : [(k.has('frente') ? 1 : 0) - (k.has('tras') ? 1 : 0), (k.has('direita') ? 1 : 0) - (k.has('esquerda') ? 1 : 0)]; };
@@ -57,7 +58,7 @@ export function makeScene(G) {
       this.input.on('pointerup', (p) => this.onPointer(p.button, false));
       this.mode = 'fp'; this.fly = 0;      // fly: 0 = olhos do jogador, 1 = lá em cima, a olhar para baixo
       this.view = new View3D(G, settings); this.over = new Overlay(G, this); this.bindMouse();
-      this.hitAnims = new Map(); this.animPool = [];
+      this.hitAnims = new Map(); this.animPool = []; this.carS = new Map();
       this.scale.on('resize', () => this.applyZoom());
       G.scene = this;
     }
@@ -93,6 +94,17 @@ export function makeScene(G) {
     }
     destroyView() { for (const f of this.unb) f(); this.view.destroy(); }
 
+    // entrar ou sair do carro
+    ride(c) {
+      if (!!c === (this.carA != null)) return; if (!c) { this.carA = null; return; }
+      this.carA = this.prevA = c.a; this.view.yaw = c.a; this.view.pitch = -0.08; G.build = false; if (!c.s) G.hud.toast(`${keys.label('frente')}/${keys.label('tras')}: acelerar e travar. ${keys.label('saltar')}: travão de mão. ${keys.label('grito')}: buzina. ${keys.label('interagir')}: sair.`);
+    }
+    engines(dt) { // som do motor mais perto
+      const me = G.me; let b = null, bd = 30; const c = G.pred.car; if (c && !c.s && c.f > 0 && c.h > 0) { audio.setEngine(1, Math.min(1, Math.abs(c.v) / 14)); return; }
+      for (const e of this.ents) if (e.k === 33) { const o = this.carS.get(e.id) || { x: e.x, y: e.y, v: 0 }, v = Math.hypot(e.x - o.x, e.y - o.y) / Math.max(dt, 0.001); o.v += (Math.min(16, v) - o.v) * Math.min(1, dt * 5); o.x = e.x; o.y = e.y; this.carS.set(e.id, o); const d = Math.hypot(e.x - me.x, e.y - me.y); if (e.f & 8 && d < bd) { bd = d; b = { o, e }; } }
+      if (b) audio.setEngine(1 - bd / 30, Math.min(1, b.o.v / 14), bd < 2 ? 0 : this.pan(b.e.x, b.e.y)); else audio.setEngine(0, 0);
+    }
+
     // ---------------- entradas ----------------
     onPointer(btn, down) {
       if (G.hud.blocking && down) return;
@@ -120,7 +132,8 @@ export function makeScene(G) {
       let mx = 0, my = 0;
       if (!blocked) { 
         const [f, d] = axes();
-        if (this.fp) { const c = Math.cos(this.view.yaw), s = Math.sin(this.view.yaw); mx = +(f * c - d * s).toFixed(4); my = +(f * s + d * c).toFixed(4); } else { mx = +d.toFixed(4); my = +(-f).toFixed(4); } // em 3D anda-se para onde se olha
+        if (G.pred.car) { mx = this.steer = +d.toFixed(3); my = +(-f).toFixed(3); this.brake = f < 0 || k.has('saltar'); } // volante e acelerador
+        else if (this.fp) { const c = Math.cos(this.view.yaw), s = Math.sin(this.view.yaw); mx = +(f * c - d * s).toFixed(4); my = +(f * s + d * c).toFixed(4); } else { mx = +d.toFixed(4); my = +(-f).toFixed(4); } // em 3D anda-se para onde se olha
       }
       // debaixo de água nada-se para onde se olha, também para cima e para baixo
       let mz = 0; if (this.fp && isSea(G.pred.y) && !blocked) { const f = axes()[0], sp = Math.sin(this.view.pitch); if (f && Math.abs(sp) > 0.12) { mz = +(f * sp).toFixed(3); const q = 1 - Math.abs(sp) * 0.6; mx = +(mx * q).toFixed(4); my = +(my * q).toFixed(4); } }
@@ -131,7 +144,7 @@ export function makeScene(G) {
       };
       G.dodgeReq = false; G.jumpReq = false; G.clickLatch = false;
       G.net.send(inp);
-      const p = G.pred; this.prevX = p.x; this.prevY = p.y; this.prevZ = p.z || 0;
+      const p = G.pred; this.prevA = p.car?.a; this.prevX = p.x; this.prevY = p.y; this.prevZ = p.z || 0;
       if (!G.dead) { stepPlayer(p, inp, G.world, DT); if (G.pending.length < 120) G.pending.push(inp); }
       // construção contínua ao arrastar
       if (G.build && G.mouseL && !G.hud.blocking) { const c = this.cursorTile(); if (!this.lastPlace || c.x !== this.lastPlace.x || c.y !== this.lastPlace.y) { this.placeAtCursor(); this.lastPlace = c; } }
@@ -154,6 +167,7 @@ export function makeScene(G) {
       if (this.prevX == null) { this.prevX = G.pred.x; this.prevY = G.pred.y; }
       me.x = this.prevX + (G.pred.x - this.prevX) * a + G.offX;
       me.y = this.prevY + (G.pred.y - this.prevY) * a + G.offY; me.z = (this.prevZ || 0) + ((G.pred.z || 0) - (this.prevZ || 0)) * a;
+      if (G.pred.car) { const c = G.pred.car, p0 = this.prevA ?? c.a, na = p0 + wrapA(c.a - p0) * a, old = this.carA; this.carA = old == null ? na : old + wrapA(na - old) * (1 - Math.exp(-dt * 25)); if (old != null && this.fp) this.view.yaw = wrapA(this.view.yaw + wrapA(this.carA - old)); } // a vista roda com o carro
       // câmara com ligeira inclinação para o rato
       // câmara presa ao jogador + inclinação suave para o rato (calculada no ecrã, sem realimentação)
       const ptr = this.input.activePointer, zz = this.cam.zoom;
@@ -177,6 +191,7 @@ export function makeScene(G) {
       this.over.draw(dt, show3);
       this.flashes = this.flashes.filter(f => (f.t -= dt) > 0);
       G.hud.update(dt);
+      this.engines(dt);
       audio.setRain(isUnder(me.y) ? 0 : { chuva: 0.7, trovoada: 1 }[G.time.w] || 0, this.view.indoor(Math.floor(me.x), Math.floor(me.y)));
       audio.setMood(isSea(me.y) ? 'agua' : isUnder(me.y) ? 'caverna' : G.time.b || G.time.fin ? 'sangue' : G.time.ph === 'noite' || G.time.ph === 'crepusculo' ? 'noite' : 'dia');
     }
@@ -273,6 +288,8 @@ export function makeScene(G) {
       }
       for (; i < this.dropPool.length; i++) this.dropPool[i].setVisible(false);
     }
+    // quem está noutro andar passa para o meu referencial: lo = andares de diferença, y0 = posição verdadeira
+    shift(e) { const y = relY(e.y, G.me.y); return y === e.y ? e : { ...e, y, y0: e.y, lo: levelOf(layerOf(e.y)) - levelOf(layerOf(G.me.y)) }; }
     interpEntities() {
       const S = G.entSnaps; if (!S.length) return [];
       const rt = performance.now() - 140;
@@ -282,10 +299,10 @@ export function makeScene(G) {
       const out = [];
       for (const [id, e1] of s1.m) {
         const e0 = s0.m.get(id);
-        if (e0) out.push({ ...e1, x: e0.x + (e1.x - e0.x) * a, y: e0.y + (e1.y - e0.y) * a });
+        if (e0 && Math.abs(e1.y - e0.y) < 200) out.push({ ...e1, x: e0.x + (e1.x - e0.x) * a, y: e0.y + (e1.y - e0.y) * a });
         else out.push(e1);
       }
-      return out;
+      return out.map(e => this.shift(e));
     }
     drawEntities(time) {
       const ents = this.ents;
@@ -293,6 +310,7 @@ export function makeScene(G) {
       const g = this.fxG; this.entSh.clear();
       for (const e of ents) {
         seen.add(e.id);
+        if (e.k === 33) { const mine = G.pred.car?.id === e.id; let img = this.entImgs.get(e.id); if (!img) { img = this.add.image(0, 0, 'atlas', 'car' + e.id % 4).setDepth(5.2); this.entImgs.set(e.id, img); } img.setPosition((mine ? G.me.x : e.x) * TILE, (mine ? G.me.y : e.y) * TILE).setRotation(mine ? this.carA ?? e.a : e.a).setScale(1.72); continue; }
         let img = this.entImgs.get(e.id);
         let frame, scale = 1;
         if (e.k < 20) frame = 'z_' + ZT_BY_ID[e.k];
@@ -316,6 +334,7 @@ export function makeScene(G) {
         else if (e.f & 16) img.setTint(0xffa060);
         else if (e.f & 4) img.setTint(0x90ff90);
         else if (e.f & 32 && e.k < 20) img.setTint(0xff7090);
+        else if (e.f & 64 && e.k > 30) img.setTint(0x907070);
         else img.clearTint();
         if (e.f & 8) img.setScale(scale * (1 + 0.06 * Math.sin(time / 40)));
         // elites brilham
@@ -325,7 +344,7 @@ export function makeScene(G) {
         if (e.k < 40 && (e.hp < 255 || e.k === ZT.brutamontes.id || e.k === ZT.rei.id)) {
           const big = e.k === ZT.rei.id; const w = big ? 70 : 26; const yy = e.y * TILE - (big ? 44 : 22);
           g.fillStyle(0x000000, 0.6); g.fillRect(e.x * TILE - w / 2, yy, w, big ? 6 : 3);
-          g.fillStyle(e.k < 20 ? (big ? 0x8ad040 : 0xd04040) : 0xd0a040, 0.9); g.fillRect(e.x * TILE - w / 2, yy, w * e.hp / 255, big ? 6 : 3);
+          g.fillStyle(e.k < 20 ? (big ? 0x8ad040 : 0xd04040) : e.k > 30 ? 0x70c050 : 0xd0a040, 0.9); g.fillRect(e.x * TILE - w / 2, yy, w * e.hp / 255, big ? 6 : 3);
         }
       }
       for (const [id, img] of this.entImgs) if (!seen.has(id)) { img.destroy(); this.entImgs.delete(id); }
@@ -337,7 +356,7 @@ export function makeScene(G) {
       for (let i = 0; i < S.length; i++) { if (S[i].t <= rt) s0 = S[i]; if (S[i].t >= rt) { s1 = S[i]; break; } s1 = S[i]; }
       const span = s1.t - s0.t; const a = span > 0 ? Math.max(0, Math.min(1, (rt - s0.t) / span)) : 1;
       const m = new Map();
-      for (const p1 of s1.pl) { const p0 = s0.pl.find(q => q.id === p1.id); m.set(p1.id, p0 ? { ...p1, x: p0.x + (p1.x - p0.x) * a, y: p0.y + (p1.y - p0.y) * a, z: (p0.z || 0) + ((p1.z || 0) - (p0.z || 0)) * a } : p1); }
+      for (const p1 of s1.pl) { const p0 = s0.pl.find(q => q.id === p1.id); m.set(p1.id, this.shift(p0 && Math.abs(p1.y - p0.y) < 200 ? { ...p1, x: p0.x + (p1.x - p0.x) * a, y: p0.y + (p1.y - p0.y) * a, z: (p0.z || 0) + ((p1.z || 0) - (p0.z || 0)) * a } : p1)); }
       return m;
     }
     // o que não depende da vista: objetos dos jogadores, passos e balões
@@ -350,20 +369,21 @@ export function makeScene(G) {
         if (o.swing > 0) o.swing -= dt; if (o.bubbleT > 0) o.bubbleT -= dt;
         const d = o.lx == null ? 0 : Math.hypot(ip.x - o.lx, ip.y - o.ly); o.lx = ip.x; o.ly = ip.y; if (d < 2) o.dist += d;
         const z = ip.z || 0; if (o.lz > 0 && !z) o.dist = 9; o.lz = z; // passo ao aterrar
-        if (!(p.f & 7) && !z && !isSea(ip.y) && o.dist > 1.3) { o.dist = 0; const d2 = Math.hypot(ip.x - G.me.x, ip.y - G.me.y); if (d2 < 14) audio.play('step_' + (STEP_SND[G.world.getT(Math.floor(ip.x), Math.floor(ip.y))] || 'erva'), (mine ? 0.8 : 0.7) * (1 - d2 / 14), this.pan(ip.x, ip.y, 12)); }
+        if (!(p.f & 7) && !p.cr && !z && !isSea(ip.y) && o.dist > 1.3) { o.dist = 0; const d2 = Math.hypot(ip.x - G.me.x, ip.y - G.me.y); if (d2 < 14) audio.play('step_' + (STEP_SND[G.world.getT(Math.floor(ip.x), Math.floor(ip.y))] || 'erva'), (mine ? 0.8 : 0.7) * (1 - d2 / 14), this.pan(ip.x, ip.y, 12)); }
       }
       for (const [id, o] of this.plObjs) if (!seen.has(id)) { o.body.destroy(); o.held.destroy(); this.plObjs.delete(id); }
     }
     // som à esquerda ou à direita, conforme o lado para onde se olha
     pan(x, y, r = 20) { const dx = x - G.me.x, dy = y - G.me.y, a = this.fp ? this.view.yaw : -Math.PI / 2; const k = -dx * Math.sin(a) + dy * Math.cos(a), d = Math.hypot(dx, dy); return Math.max(-0.9, Math.min(0.9, k / Math.max(d, r * 0.4))); }
     fireFx() { for (const e of this.ents) { if (e.k === PROJ.fogo && Math.random() < 0.9) for (let i = 0; i < 2; i++) this.particles.push({ x: e.x + (Math.random() - 0.5) * 3, y: e.y + (Math.random() - 0.5) * 3, vx: 0, vy: -1.5 - Math.random(), life: 0.5, max: 0.5, c: Math.random() < 0.5 ? 0xff7020 : 0xffc040, s: 5 }); if (e.f & 16 && e.k < 40 && Math.random() < 0.4) this.particles.push({ x: e.x, y: e.y, vx: 0, vy: -2, life: 0.4, max: 0.4, c: 0xff8020, s: 4 }); } }
-    canPlace(c, obj) { const t = G.world.getT(c.x, c.y); return !G.world.getO(c.x, c.y) && !TERRAIN[t].solid && t !== T.AGUA && Math.hypot(c.x + 0.5 - G.me.x, c.y + 0.5 - G.me.y) <= PLAYER.placeReach; }
+    canPlace(c, obj) { const t = G.world.getT(c.x, c.y); if (G.items[G.held()?.id]?.floor) return isUp(c.y) && t === T.VAZIO && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => G.world.getT(c.x + i, c.y + j) !== T.VAZIO) && Math.hypot(c.x + 0.5 - G.me.x, c.y + 0.5 - G.me.y) <= PLAYER.placeReach; return !G.world.getO(c.x, c.y) && !TERRAIN[t].solid && t !== T.AGUA && Math.hypot(c.x + 0.5 - G.me.x, c.y + 0.5 - G.me.y) <= PLAYER.placeReach; }
     drawPlayers(time, dt) {
       const ps = this.pls; this.entSh2 = 0;
       for (const p of G.players) {
         const mine = p.id === G.myId, o = this.plObjs.get(p.id), ip = mine ? { ...p, x: G.me.x, y: G.me.y, z: G.me.z, a: G.aim } : (ps.get(p.id) || p);
         const px = ip.x * TILE, gy = ip.y * TILE, py = gy - (ip.z || 0) * 18;
         const dead = p.f & 2, down = p.f & 1, lying = p.f & 4, dodge = p.f & 8;
+        if (p.cr) { o.body.setVisible(false); o.held.setVisible(false); continue; }
         o.body.setVisible(!dead).setPosition(px, py);
         if (down || lying) o.body.setFrame(down ? 'p_down' : 'p' + p.c).setRotation(lying ? -Math.PI / 2 : 0);
         else {
@@ -386,7 +406,10 @@ export function makeScene(G) {
     bubble(id, text) { const o = this.plObjs.get(id); if (o) { o.bubble = text; o.bubbleT = 3; } }
 
     // ---------------- efeitos ----------------
-    fx(list) {
+    fx(list) { // f.lo: aconteceu noutro andar
+      for (const f of list) { const np = this.particles.length, nd = this.decals.length, nf = this.floats.length; this.fx1([f]); if (!f.lo) continue; this.decals.length = Math.min(this.decals.length, nd); for (let i = np; i < this.particles.length; i++) this.particles[i].lo = f.lo; for (let i = nf; i < this.floats.length; i++) this.floats[i].lo = f.lo; }
+    }
+    fx1(list) {
       const me = G.me;
       for (const f of list) {
         const x = f.x ?? f.x1, y = f.y ?? f.y1;
@@ -402,7 +425,7 @@ export function makeScene(G) {
             if (!f.pl) this.floatText(x, y - 0.3, (f.crit ? '✦' : '') + f.dmg, f.crit ? '#ffe040' : '#ffffff');
             audio.play(f.crit ? 'crit' : 'hit', vol, pan); break;
           }
-          case 'die': audio.play('die', vol, pan); this.view.died(x, y); for (let i = 0; i < 16; i++) { const a = Math.random() * 6.28, s = 1 + Math.random() * 4; this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6, max: 0.6, c: 0x3a4a2a, s: 4 }); } this.decals.push({ x, y, r: 11, c: 0x3a1010, t: performance.now() }); break;
+          case 'die': audio.play('die', vol, pan); this.view.died(x, y, f.lo && { n: f.lo, s: (levelOf(layerOf(me.y)) ? layerOf(me.y) : 0) * WORLD - (levelOf(layerOf(me.y)) + f.lo ? levelOf(layerOf(me.y)) + f.lo + 2 : 0) * WORLD }); for (let i = 0; i < 16; i++) { const a = Math.random() * 6.28, s = 1 + Math.random() * 4; this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6, max: 0.6, c: 0x3a4a2a, s: 4 }); } this.decals.push({ x, y, r: 11, c: 0x3a1010, t: performance.now() }); break;
           case 'chip': { this.hitAnims.delete(Math.floor(x) + ',' + Math.floor(y)); this.hitAnims.set(Math.floor(x) + ',' + Math.floor(y), performance.now()); const c = OBJ_PARTICLE[f.o] || 0x6a5a40; for (let i = 0; i < 4; i++) { const a = Math.random() * 6.28; this.particles.push({ x, y, vx: Math.cos(a) * 3, vy: Math.sin(a) * 3, life: 0.3, max: 0.3, c, s: 2 }); } audio.play('chip', vol, pan); break; }
           case 'break': { const c = OBJ_PARTICLE[f.o] || 0x7a6a50; for (let i = 0; i < 18; i++) { const a = Math.random() * 6.28, s = 1 + Math.random() * 5; this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6, max: 0.6, c, s: 3 }); } audio.play('break', vol, pan); break; }
           case 'tracer': { const own = dist < 0.8; if (own) this.view.recoil = 1; this.tracers.push({ ...f, own, life: 0.07, c: 0xfff0a0 }); } this.flashes.push({ x: f.x1, y: f.y1, t: 0.05 }); break;
@@ -443,7 +466,7 @@ export function makeScene(G) {
     drawBuild() {
       const g = this.buildG; g.clear();
       const it = G.held(); const d = it && G.items[it.id];
-      const show = G.build || (d && d.kind === 'place');
+      const show = !G.pred.car && (G.build || (d && d.kind === 'place'));
       if (!show || G.hud.blocking) { this.ghost.setVisible(false); return; }
       const c = this.cursorTile(); const me = G.me;
       if (G.build) {
@@ -451,9 +474,8 @@ export function makeScene(G) {
         for (let k = -6; k <= 7; k++) { g.lineBetween((c.x + k) * TILE, (c.y - 6) * TILE, (c.x + k) * TILE, (c.y + 7) * TILE); g.lineBetween((c.x - 6) * TILE, (c.y + k) * TILE, (c.x + 7) * TILE, (c.y + k) * TILE); }
       }
       if (d && d.kind === 'place') {
-        const t = G.world.getT(c.x, c.y);
-        const ok = !G.world.getO(c.x, c.y) && !TERRAIN[t].solid && t !== T.AGUA && Math.hypot(c.x + 0.5 - me.x, c.y + 0.5 - me.y) <= PLAYER.placeReach;
-        this.ghost.setVisible(true).setFrame('o' + d.obj).setPosition(c.x * TILE + 16, c.y * TILE + 16).setTint(ok ? 0x80ff80 : 0xff6060);
+        const ok = this.canPlace(c, d.obj);
+        this.ghost.setVisible(true).setFrame(d.floor ? 't' + T.SOALHO + '_0' : 'o' + d.obj).setPosition(c.x * TILE + 16, c.y * TILE + 16).setTint(ok ? 0x80ff80 : 0xff6060);
         g.lineStyle(2, ok ? 0x40ff40 : 0xff4040, 0.9); g.strokeRect(c.x * TILE, c.y * TILE, TILE, TILE);
       } else {
         this.ghost.setVisible(false);
@@ -480,7 +502,7 @@ export function makeScene(G) {
         const circle = (x, y, r, al = 1) => { const [sx, sy] = S(x, y); const rr = R(r); if (sx + rr < 0 || sy + rr < 0 || sx - rr > W || sy - rr > H) return; ctx.globalAlpha = al; ctx.drawImage(L, sx - rr, sy - rr, rr * 2, rr * 2); };
         for (const l of this.lights) circle(l.x, l.y, l.r * (l.flick ? 1 + Math.sin(now / 90 + l.x) * 0.04 : 1));
         for (const p of G.players) {
-          if (p.f & 2) continue;
+          if (p.f & 2 || p.cr) continue;
           const mine = p.id === G.myId; const pos = mine ? G.me : (this.plObjs.get(p.id)?.body ?? p);
           const x = mine ? pos.x : pos.x / TILE, y = mine ? pos.y : pos.y / TILE; const a = mine ? G.aim : p.a;
           circle(x, y, 3.6, 0.95);
@@ -488,7 +510,7 @@ export function makeScene(G) {
           ctx.save(); ctx.translate(sx, sy); ctx.rotate(a); ctx.globalAlpha = 0.95; ctx.drawImage(C, 0, -rr, rr, rr * 2); ctx.restore();
         }
         for (const f of this.flashes) circle(f.x, f.y, f.r || 4, 0.8);
-        for (const e of this.entImgs.values()) { /* zombies não emitem luz */ }
+        for (const e of this.ents) if (e.k === 33 && (e.f & 8 || G.pred.car?.id === e.id)) { const my = G.pred.car?.id === e.id, q = my ? G.me : e, a = my ? this.carA ?? e.a : e.a; circle(q.x, q.y, 3.6, 0.95); if (!(e.f & 8)) continue; const [sx, sy] = S(q.x + Math.cos(a) * 1.4, q.y + Math.sin(a) * 1.4), rr = R(18); ctx.save(); ctx.translate(sx, sy); ctx.rotate(a); ctx.globalAlpha = 0.95; ctx.drawImage(C, 0, -rr * 0.6, rr, rr * 1.2); ctx.restore(); }
         ctx.globalAlpha = 1;
         // cor quente das fontes de luz
         ctx.globalCompositeOperation = 'lighter';

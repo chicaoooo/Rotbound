@@ -5,6 +5,7 @@ import { store } from './store.js';
 import { settings, keys, ACTIONS, TOUCH } from './settings.js';
 import { recipeState, learnable, alwaysOn } from '../shared/recipes.js';
 import { SKILLS, TREES } from '../shared/skills.js';
+import { JOBS, JOB_NAME } from '../shared/people.js';
 import { OBJECTS, TERRAIN, O, T, CHUNK, CHUNKS, WORLD, CENTER, isUnder, layerOf, PLAYER_COLORS, PHASES, DAY_LENGTH, phaseAt, STATIONS, SLOT } from '../shared/constants.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -85,7 +86,7 @@ export class Hud {
     if (d.kind === 'med') s += `<br>${d.heal ? '+' + d.heal + ' vida ' : ''}${d.inf ? d.inf + ' infeção ' : ''}${d.vaccine ? 'imune à infeção ' + d.vaccine + ' noites' : ''}`;
     if (d.kind === 'armor') s += `<br>${['Cabeça', 'Peito', 'Pernas'][d.slot ?? 1]}${d.red ? ` · reduz o dano em ${Math.round(d.red * 100)} %` : ''}`;
     if (d.kind === 'rod') s += `<br>Alcance ${d.range} blocos${d.luck ? ` · sorte ${'★'.repeat(d.luck)}` : ''}`;
-    if (d.kind === 'place') { const o = OBJECTS[d.obj]; s += `<br>Bloco · vida ${o.hp}<br><span class="dim">${TOUCH ? 'Põe-se com o botão do cubo' : 'Clique direito para colocar (ou B)'}</span>`; }
+    if (d.kind === 'place' && !d.floor) { const o = OBJECTS[d.obj]; s += `<br>Bloco · vida ${o.hp}<br><span class="dim">${TOUCH ? 'Põe-se com o botão do cubo' : 'Clique direito para colocar (ou B)'}</span>`; }
     if (d.kind === 'food' || d.kind === 'med' || d.kind === 'book') s += `<br><span class="dim">${TOUCH ? 'Na mão, toca na espada' : 'Clique esquerdo'} para ${d.kind === 'book' ? 'ler' : 'usar'}</span>`;
     if (d.kind === 'book') { const l = learnable(this.recipes, d.st); const kn = l.filter(r => this.g.unlocked.has(r.id)).length; s += `<br>${esc(STATIONS[d.st].name)}: ${kn}/${l.length} receitas aprendidas`; }
     if (d.dur && it.d != null) s += `<br><span class="dim">Durabilidade ${Math.max(0, Math.round(it.d))}/${d.dur}</span>`;
@@ -109,13 +110,23 @@ export class Hud {
     setTimeout(() => this.g.lock(), 0);
     this.panel = null; this.pick = null; $('#panel').style.display = 'none'; this.tip.style.display = 'none';
     if (this.chest) { this.g.net.send({ t: 'chestClose' }); this.chest = null; }
-    if (this.trade) { this.g.net.send({ t: 'trade', a: 'cancel' }); this.trade = null; } if (this.shop) { this.g.net.send({ t: 'shopClose' }); this.shop = null; }
+    if (this.trade) { this.g.net.send({ t: 'trade', a: 'cancel' }); this.trade = null; } if (this.shop) { this.g.net.send({ t: 'shopClose' }); this.shop = null; } this.npc = null;
   }
   openChest(m) { this.chest = m; this.panel = 'inv'; this.tab = 'inv'; this.showPanel(); this.renderPanel(); }
   openTrade(m) {
     const fresh = !this.trade; this.trade = m;
     if (fresh) { this.chest = null; this.pick = null; this.panel = 'inv'; this.tab = 'inv'; if (this.mapOpen) this.g.scene.toFp(); this.showPanel(); }
     this.renderPanel();
+  }
+  // sobrevivente: estado, tarefa e o que se lhe pode dar
+  openNpc(id) { this.npc = id; this.sure = 0; this.chest = this.trade = null; this.panel = 'inv'; this.tab = 'inv'; if (this.mapOpen) this.g.scene.toFp(); this.showPanel(); this.renderPanel(); }
+  npcChanged() { if (this.npc && this.panel) { if (this.g.npcs.has(this.npc)) this.renderPanel(); else this.closePanel(); } }
+  renderNpc(body) {
+    const q = this.g.npcs.get(this.npc), r = el('div', 'col npc'); if (!q) return; const send = (a) => this.g.net.send({ t: 'npcdo', id: q.id, a }), bar = (n, v, c) => `<div class="nb"><span>${n}</span><i><b style="width:${v}%;background:${c}"></b></i></div>`;
+    r.appendChild(el('div', '', bar('Vida', q.hp, '#c8452f') + bar('Comida', q.f, '#d89a3a') + `<p class="dim">${q.w ? 'Arma: ' + esc(this.items[q.w].name) : 'Sem arma boa. Põe uma na mão e dá-lha.'}</p>`)); r.appendChild(el('h3', '', 'O que deve fazer'));
+    for (const k in JOBS) { const b = el('button', 'job' + (q.j === k ? ' on' : ''), `<b>${JOBS[k].n}</b><small>${JOBS[k].d}</small>`); b.onclick = () => { send(k); this.closePanel(); }; r.appendChild(b); }
+    const row = el('div', 'nrow'); for (const [a, n] of [['arma', 'Dar a arma da mão'], ['saco', 'Pedir o que traz'], ['adeus', 'Mandar embora']]) { const b = el('button', 'btn', a === 'adeus' && this.sure === q.id ? 'Tens a certeza?' : n); b.onclick = () => { if (a === 'adeus' && this.sure !== q.id) { this.sure = q.id; b.textContent = 'Tens a certeza?'; return; } send(a); }; row.appendChild(b); } r.appendChild(row);
+    r.appendChild(el('p', 'dim', 'As tarefas ficam presas ao sítio onde estás agora. Os trabalhadores guardam tudo no baú mais perto e é de lá que comem.')); body.prepend(r);
   }
   // loja do mercador: cada linha é uma troca direta
   openShop(m) { if (!m.l) { this.shop = null; if (this.panel) this.closePanel(); return; } const fresh = !this.shop; this.shop = m; if (fresh) { this.chest = null; this.trade = null; this.panel = 'inv'; this.tab = 'inv'; if (this.mapOpen) this.g.scene.toFp(); this.showPanel(); } this.renderPanel(); }
@@ -166,7 +177,7 @@ export class Hud {
     const p = $('#panel'); if (!this.panel || !this.inv) return;
     const tabs = $('#tabs', p);
     tabs.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.t === this.tab); b.onclick = () => { this.tab = b.dataset.t; this.renderPanel(); }; });
-    $('#ptitle').textContent = this.shop ? this.shop.title : this.trade ? 'Troca' : this.chest ? 'Baú' : { inv: 'Inventário', craft: 'Crafting', skills: 'Habilidades', ach: 'Conquistas', help: 'Como jogar' }[this.tab];
+    $('#ptitle').textContent = this.npc && this.tab === 'inv' ? this.g.npcs.get(this.npc)?.n || '' : this.shop ? this.shop.title : this.trade ? 'Troca' : this.chest ? this.chest.title || 'Baú' : { inv: 'Inventário', craft: 'Crafting', skills: 'Habilidades', ach: 'Conquistas', help: 'Como jogar' }[this.tab];
     const aB = tabs.querySelector('[data-t=ach]'); if (this.ach) aB.innerHTML = `Conquistas <span class="dim small">${this.ach.filter(a => a.done).length}/${this.ach.length}</span>`;
     const spB = tabs.querySelector('[data-t=skills]'); spB.innerHTML = 'Habilidades' + (this.inv.sp ? ` <span class="badge">${this.inv.sp}</span>` : '');
     const body = $('#pbody', p); this._rendering = true; body.innerHTML = '';
@@ -193,10 +204,10 @@ export class Hud {
     left.appendChild(ar);
     left.appendChild(el('p', 'dim small', TOUCH ? 'Toca para pegar e toca noutro espaço para largar.' : 'Clique para pegar e clique noutro espaço para largar. Shift + clique move rápido e clique direito pega metade.'));
     body.appendChild(left);
-    if (this.shop) this.renderShop(body); else if (this.trade) this.renderTrade(body);
+    if (this.npc) this.renderNpc(body); else if (this.shop) this.renderShop(body); else if (this.trade) this.renderTrade(body);
     else if (this.chest) {
       const right = el('div', 'col');
-      right.appendChild(el('h3', '', 'Baú' + (this.chest.lock ? ` <span class="dim">🔒 ${esc(this.chest.lock)}</span>` : ' <span class="dim">(partilhado)</span>')));
+      right.appendChild(el('h3', '', (this.chest.title || 'Baú') + (this.chest.lock ? ` <span class="dim">🔒 ${esc(this.chest.lock)}</span>` : ' <span class="dim">(partilhado)</span>')));
       const g = el('div', 'grid g6'); this.chest.slots.forEach((it, i) => g.appendChild(this.makeSlot({ c: 'c', i }, it))); right.appendChild(g);
       body.appendChild(right);
     } else {
@@ -386,12 +397,12 @@ export class Hud {
     $('#clock').innerHTML = `<div class="ph ${t.ph}">${name}</div><div class="cnum">${t.ph === 'noite' ? 'Noite ' + t.n : 'Dia ' + (t.n + 1)}</div><div class="dim">${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</div>` +
       (t.b ? '<div class="blood">LUA DE SANGUE</div>' : (((t.n + 1) % 7 === 0 && t.ph !== 'noite') ? '<div class="bloodw">Lua de Sangue esta noite</div>' : '')) +
       (t.fin ? `<div class="blood">Purificador: ${t.fin}s</div>` : '') + (t.v ? '<div class="good">Podridão purificada</div>' : '') +
-      (s.rot ? '<div class="rotw">Na Podridão</div>' : '') + (under ? `<div class="cavew">${under > 1 ? 'Debaixo de água' : 'Nas cavernas'}</div>` : t.w && t.w !== 'limpo' ? `<div class="cavew">${{ nublado: 'Nublado', chuva: 'Chuva', trovoada: 'Trovoada', nevoeiro: 'Nevoeiro' }[t.w]}</div>` : '');
+      (s.rot ? '<div class="rotw">Na Podridão</div>' : '') + (under && under < 3 ? `<div class="cavew">${under > 1 ? 'Debaixo de água' : 'Nas cavernas'}</div>` : t.w && t.w !== 'limpo' ? `<div class="cavew">${{ nublado: 'Nublado', chuva: 'Chuva', trovoada: 'Trovoada', nevoeiro: 'Nevoeiro' }[t.w]}</div>` : '');
     // dial
     const frac = (g.clock % DAY_LENGTH) / DAY_LENGTH; $('#dialhand').style.transform = `rotate(${frac * 360}deg)`;
     // companheiros
     const mates = g.players.filter(p => p.id !== g.myId);
-    $('#mates').innerHTML = mates.map(p => `<div class="mate"><b style="color:${colorCss(p.c)}">${esc(p.n)}</b>${g.voice.talking(p.id) ? ' 🔊' : ''}${layerOf(p.y) !== under ? ` <span class="dim">${['à superfície', 'nas cavernas', 'debaixo de água'][layerOf(p.y)]}</span>` : ''}${p.f & 1 ? ' <span class="bad">CAÍDO ' + p.dt + 's</span>' : p.f & 2 ? ' <span class="dim">morto</span>' : ''}<div class="mhp"><i style="width:${p.hp}%"></i></div></div>`).join('');
+    $('#mates').innerHTML = mates.map(p => `<div class="mate"><b style="color:${colorCss(p.c)}">${esc(p.n)}</b>${g.voice.talking(p.id) ? ' 🔊' : ''}${layerOf(p.y) !== under ? ` <span class="dim">${['à superfície', 'nas cavernas', 'debaixo de água', 'no 1.º andar', 'no 2.º andar'][layerOf(p.y)]}</span>` : ''}${p.f & 1 ? ' <span class="bad">CAÍDO ' + p.dt + 's</span>' : p.f & 2 ? ' <span class="dim">morto</span>' : ''}<div class="mhp"><i style="width:${p.hp}%"></i></div></div>`).join('') + [...g.npcs.values()].filter(q => q.j !== 'espera').map(q => `<div class="mate folk"><b>${esc(q.n)}</b> <span class="${q.dn || q.f < 20 ? 'bad' : 'dim'}">${q.dn ? 'caiu, ' + q.dn + 's' : q.f < 20 ? 'com fome' : JOB_NAME[q.j]}</span><div class="mhp"><i style="width:${q.hp}%"></i></div></div>`).join('');
     // info junto ao cursor
     const it = this.inv?.inv[this.inv.sel]; let ci = '';
     if (it) {
@@ -462,8 +473,8 @@ export class Hud {
   drawWorldMap(ctx, w, h, z, big) {
     const me = this.g.me, ox = big ? this.panX : 0, oy = big ? this.panY : 0; ctx.fillStyle = '#07060a'; ctx.fillRect(0, 0, w, h);
     ctx.imageSmoothingEnabled = false;
-    const x0 = me.x + ox - w / 2 / z, y0 = me.y + oy - h / 2 / z;
-    const under = layerOf(me.y), top = under * CHUNKS; // só a camada onde estou
+    const x0 = me.x + ox - w / 2 / z, y0 = (me.y >= WORLD * 3 ? me.y % WORLD : me.y) + oy - h / 2 / z;
+    const under = layerOf(me.y) > 2 ? 0 : layerOf(me.y), top = under * CHUNKS; // só a camada onde estou (nos andares mostra a rua)
     const cx0 = Math.max(0, Math.floor(x0 / CHUNK)), cy0 = Math.max(top, Math.floor(y0 / CHUNK)); const ents = [];
     const cx1 = Math.min(CHUNKS - 1, Math.floor((x0 + w / z) / CHUNK)), cy1 = Math.min(top + CHUNKS - 1, Math.floor((y0 + h / z) / CHUNK));
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
@@ -473,7 +484,7 @@ export class Hud {
     }
     // o que está na outra camada aparece na mesma posição, esbatido
     const P = (x, y) => [(x - x0) * z, (y % WORLD + top * CHUNK - y0) * z];
-    const faded = (y, fn) => { ctx.globalAlpha = layerOf(y) === under ? 1 : 0.45; fn(); ctx.globalAlpha = 1; };
+    const faded = (y, fn) => { ctx.globalAlpha = layerOf(y) === under || layerOf(y) > 2 && !under ? 1 : 0.45; fn(); ctx.globalAlpha = 1; };
     for (const [ex, ey] of ents) { const [px, py] = P(ex + 0.5, ey + 0.5), q = big ? 6 : 5; ctx.fillStyle = '#ffd070'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); if (under) { ctx.moveTo(px - q, py + q); ctx.lineTo(px + q, py + q); ctx.lineTo(px, py - q); } else { ctx.moveTo(px - q, py - q); ctx.lineTo(px + q, py - q); ctx.lineTo(px, py + q); } ctx.closePath(); ctx.fill(); ctx.stroke(); }
     const dot = (x, y, r, col, ring) => { const [px, py] = P(x, y); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, r, 0, 7); ctx.fill(); if (ring) { ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke(); } };
     // cratera
@@ -484,7 +495,7 @@ export class Hud {
       if (ccx < 0 || ccy < 0 || ccx > w || ccy > h) { const a = Math.atan2(ccy - h / 2, ccx - w / 2); const ex = w / 2 + Math.cos(a) * (Math.min(w, h) / 2 - 30), ey = h / 2 + Math.sin(a) * (Math.min(w, h) / 2 - 30); ctx.fillText('▲ Cratera da Podridão', ex - 60, ey); }
       else ctx.fillText('Cratera', ccx + 8, ccy);
     }
-    for (const e of this.g.events || []) { if (under) break; const [px, py] = P(e.x, e.y), q = big ? 7 : 5, c = { aviao: '#ff8a5a', mercador: '#ffd070', horda: '#ff4a3a', acampamento: '#8fd0ff', meteorito: '#b8f060' }[e.k]; ctx.fillStyle = c; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, py - q); ctx.lineTo(px + q, py); ctx.lineTo(px, py + q); ctx.lineTo(px - q, py); ctx.closePath(); ctx.fill(); ctx.stroke(); if (big) { ctx.font = '600 15px "Barlow Condensed"'; ctx.fillText(e.n, px + 11, py + 5); } }
+    for (const e of this.g.events || []) { if (under) break; const [px, py] = P(e.x, e.y), q = big ? 7 : 5, c = { aviao: '#ff8a5a', mercador: '#ffd070', horda: '#ff4a3a', acampamento: '#8fd0ff', meteorito: '#b8f060', sobrevivente: '#70e0a0' }[e.k]; ctx.fillStyle = c; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, py - q); ctx.lineTo(px + q, py); ctx.lineTo(px, py + q); ctx.lineTo(px - q, py); ctx.closePath(); ctx.fill(); ctx.stroke(); if (big) { ctx.font = '600 15px "Barlow Condensed"'; ctx.fillText(e.n, px + 11, py + 5); } }
     for (const m of this.markers) { if (layerOf(m.y) !== under) continue; const [px, py] = P(m.x, m.y); ctx.fillStyle = '#ffd040'; ctx.fillRect(px - 3, py - 3, 6, 6); ctx.strokeStyle = '#000'; ctx.strokeRect(px - 3, py - 3, 6, 6); }
     if (this.inv?.bed) faded(this.inv.bed.y, () => dot(this.inv.bed.x, this.inv.bed.y, big ? 5 : 3, '#e04040', true));
     if (this.inv?.bp) { const [px, py] = P(this.inv.bp.x, this.inv.bp.y); ctx.font = (big ? 16 : 11) + 'px sans-serif'; ctx.fillText('🎒', px - 6, py + 5); }
@@ -533,7 +544,7 @@ const HUD_HTML = `
 
 // ajuda com as teclas que o jogador escolheu
 const KEYS = (k, row) => `${row('Rato', 'Olhar e apontar')}${row(['frente', 'esquerda', 'tras', 'direita'].map(k).join(' '), 'Andar')}${row(k('saltar'), 'Saltar. Dá para passar por cima de cercas, mesas, caixotes e sacos de areia')}${row(k('correr') + ' ' + k('esquivar'), 'Correr e esquivar')}
-${row(k('interagir') + ' na água funda', 'Mergulhar. Debaixo de água nadas para onde olhas e ' + k('saltar') + ' sobe')}${row('Enxada', 'Clica na relva para cavar. Depois semeia, rega (enche o regador na água) e colhe')}${row('Trigo ou ração', 'Com ele na mão, ' + k('interagir') + ' alimenta e domestica galinhas, ovelhas e vacas')}${row('Clique com a cana', 'Lançar a linha. Quando a boia mergulhar, clica outra vez')}
+${row(k('interagir') + ' na água funda', 'Mergulhar. Debaixo de água nadas para onde olhas e ' + k('saltar') + ' sobe')}${row('Enxada', 'Clica na relva para cavar. Depois semeia, rega (enche o regador na água) e colhe')}${row('Trigo ou ração', 'Com ele na mão, ' + k('interagir') + ' alimenta e domestica galinhas, ovelhas e vacas')}${row('Sobreviventes', 'Ajuda quem grita por socorro. ' + k('interagir') + ' recruta e dá tarefas: seguir, guardar, recolher ou tratar da quinta. Comem do baú mais perto')}${row('Cão', 'Dá-lhe carne três vezes e é teu. ' + k('interagir') + ' manda ficar ou chama')}${row('Clique com a cana', 'Lançar a linha. Quando a boia mergulhar, clica outra vez')}
 ${row('Clique esquerdo', 'Atacar, usar a ferramenta, comer')}${row('Clique direito', 'Colocar o bloco da mão')}${row('<kbd>1</kbd> a <kbd>8</kbd> ou roda', 'Mudar de item')}
 ${row(k('interagir'), 'Abrir, apanhar, dormir. Manter para reanimar')}${row(k('recarregar'), 'Recarregar')}${row(k('construir'), 'Modo de construção')}
 ${row(k('inventario'), 'Inventário, crafting e habilidades')}${row(k('largar'), 'Largar o item (com Shift, todos)')}
@@ -554,6 +565,8 @@ ${TOUCH ? row('Lado esquerdo', 'Arrasta para andar. Empurra para lá do círculo
 <li>Faz uma <b>cama</b> para renasceres nela e um <b>baú</b>. Cozinha a carne na fogueira. O chá de ervas baixa a infeção.</li>
 <li>Nas montanhas há carvão e ferro para a <b>forja</b>. Na cidade há sucata e componentes para a <b>bancada de armas</b>. Os cristais servem para o <b>laboratório</b>.</li>
 <li>Nas <b>minas</b> das montanhas há muito minério, mas é sempre noite e há Rastejantes. Leva tochas.</li>
+<li>Nas oficinas e nos postos há <b>carros avariados</b>. Repara um (4 componentes e 1 combustível), entra com ${keys.label('interagir')} e conduz com as teclas de andar. ${keys.label('saltar')} é o travão de mão e ${keys.label('grito')} a buzina. Por trás abre-se a bagageira; com combustível ou sucata na mão, abasteces ou reparas.</li>
+<li>Muitas casas têm <b>andares</b>: sobe pelas escadas, dispara das janelas e, se for preciso, salta para a rua. Também podes construir os teus com a <b>escada</b> e o <b>soalho</b>.</li>
 <li>Para ganhar, derrota o Rei da Podridão na noite 21 e leva o Purificador ao Coração da Podridão, no centro do mapa.</li>
 </ol></div>`;
 }

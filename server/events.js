@@ -1,4 +1,5 @@
 // Acontecimentos ao acaso: caixa lançada de avião, mercador, horda de passagem, acampamento cercado e meteorito.
+import { MAX_PEOPLE } from '../shared/people.js';
 import { O, OBJECTS, T, TERRAIN, WORLD, isUnder } from '../shared/constants.js';
 
 const rand = Math.random, key = (x, y) => x + ',' + y;
@@ -9,7 +10,7 @@ const SHOP = [
   ['polvora', 6, 'carvao', 6], ['isco', 8, 'carne_podre', 2], ['sementes_trigo', 4, 'fibra', 8], ['sementes_cenoura', 4, 'bagas', 8], ['sementes_tomate', 3, 'madeira', 12], ['sementes_batata', 4, 'pedra', 12],
   ['corda', 4, 'fibra', 10], ['tecido', 6, 'ovo', 4], ['lingote', 4, 'trigo', 10], ['cristal', 1, 'peixe_dourado', 1], ['livro_metalurgia', 1, 'perola', 3], ['livro_armas', 1, 'cristal', 2], ['livro_quimica', 1, 'perola', 4], ['componente', 3, 'leite', 4], ['mascara', 1, 'peixe_truta', 4],
 ];
-const KINDS = { aviao: 4, mercador: 3, horda: 2.5, acampamento: 2.5, meteorito: 1.5 };
+const KINDS = { aviao: 4, mercador: 3, horda: 2.5, acampamento: 2.5, meteorito: 1.5, sobrevivente: 3 };
 
 export class Events {
   constructor(g) { this.g = g; this.t = 200; this.list = []; this.last = null; this.dirty = false; }
@@ -17,7 +18,7 @@ export class Events {
     const g = this.g;
     for (const e of [...this.list]) { e.t -= dt; this['tick_' + e.k]?.(e, dt); if (e.t <= 0) this.end(e); }
     if (g.phase !== 'dia' || g.finale || (this.t -= dt) > 0) { this.flush(); return; }
-    this.t = 170 + rand() * 170; const L = Object.entries(KINDS).filter(([k]) => k !== this.last && !(k === 'horda' && g.night < 2)); let r = rand() * L.reduce((a, b) => a + b[1], 0);
+    this.t = 170 + rand() * 170; const L = Object.entries(KINDS).filter(([k]) => k !== this.last && !(k === 'sobrevivente' && g.people.team().length >= MAX_PEOPLE) && !(k === 'horda' && g.night < 2)); let r = rand() * L.reduce((a, b) => a + b[1], 0);
     for (const [k, w] of L) { r -= w; if (r <= 0) { if (!this.start(k)) this.t = 25; break; } } this.flush();
   }
   flush() { if (this.dirty) { this.dirty = false; this.g.broadcast(this.state()); } }
@@ -28,9 +29,9 @@ export class Events {
   spot(r0, r1, clear = 1) {
     const g = this.g, L = g.alivePlayers().filter(p => !isUnder(p.y)); if (!L.length) return null; const p = L[(rand() * L.length) | 0];
     for (let n = 0; n < 50; n++) {
-      const a = rand() * 6.283, d = r0 + rand() * (r1 - r0), x = Math.floor(p.x + Math.cos(a) * d), y = Math.floor(p.y + Math.sin(a) * d); if (x < 8 || y < 8 || x > WORLD - 8 || y > WORLD - 8) continue; let ok = true;
+      const a = rand() * 6.283, d = r0 + rand() * (r1 - r0), x = Math.floor(p.x + Math.cos(a) * d), y = Math.floor(p.y % WORLD + Math.sin(a) * d); if (x < 8 || y < 8 || x > WORLD - 8 || y > WORLD - 8) continue; let ok = true;
       for (let j = -clear; j <= clear && ok; j++) for (let i = -clear; i <= clear && ok; i++) { const t = g.world.getT(x + i, y + j), o = OBJECTS[g.world.getO(x + i, y + j)]; if (TERRAIN[t].solid || t === T.AGUA || t === T.LAMA || o.solid || o.built || g.world.rot.isRot(x + i, y + j)) ok = false; }
-      if (ok && !L.some(q => Math.hypot(q.x - x, q.y - y) < r0 * 0.8)) return { x, y, p, dir: side(x - p.x, y - p.y) };
+      if (ok && !L.some(q => Math.hypot(q.x - x, q.y % WORLD - y) < r0 * 0.8)) return { x, y, p, dir: side(x - p.x, y - p.y % WORLD) };
     } return null;
   }
   say(text, kind = 'info', snd) { this.g.broadcast({ t: 'n', text, kind, snd }); }
@@ -82,6 +83,15 @@ export class Events {
     this.say(`Rádio: «…acampamento cercado ${s.dir}… deixámos a caixa… não conseguimos voltar…»`, 'warn', 'radio'); return this.add('acampamento', 'Pedido de socorro', s.x + 0.5, s.y + 0.5, 480, { ids });
   }
   tick_acampamento(e) { const g = this.g; if (g.tick % 20) return; if (g.meta.get(key(Math.floor(e.x), Math.floor(e.y)))?.looted || !e.ids.some(id => g.entities.has(id)) && g.alivePlayers().some(p => Math.hypot(p.x - e.x, p.y - e.y) < 12)) { e.t = 0; this.say('O acampamento está livre. A caixa é vossa.', 'good'); g.ev('event', 'acampamento'); for (const p of g.alivePlayers()) if (Math.hypot(p.x - e.x, p.y - e.y) < 40) g.giveXP(p, 40); } }
+
+  // ---- sobrevivente em apuros: afasta os zombies e fala com ele
+  start_sobrevivente() {
+    const s = this.spot(34, 60, 2); if (!s) return false; const g = this.g, w = g.people.make('sobrevivente', s.x + 0.5, s.y + 0.5), n = Math.round((3 + Math.min(5, g.night * 0.4)) * g.D.count), L = [[1, 1], [-1, 1], [0, 2]];
+    for (const [i, j] of L) g.setTile(s.x + i, s.y + j, O.SACOS); for (let i = 0; i < n; i++) { const a = i / n * 6.283, z = g.spawnZombie('errante', s.x + Math.cos(a) * 6.5, s.y + Math.sin(a) * 6.5, { elite: false }); if (z) z.camp = [s.x, s.y]; }
+    this.say(`Alguém grita por ajuda ${s.dir}!`, 'warn', 'radio'); return this.add('sobrevivente', w.name + ' precisa de ajuda', w.x, w.y, 420, { who: w.id });
+  }
+  tick_sobrevivente(e) { const w = this.g.entities.get(e.who); if (!w || w.tame) { e.t = 0; if (w) this.g.ev('event', 'sobrevivente'); } }
+  end_sobrevivente(e) { const w = this.g.entities.get(e.who); if (w && !w.tame) { this.g.entities.delete(w.id); this.say(`${w.name} não esperou mais.`); } }
 
   // ---- meteorito
   start_meteorito() {

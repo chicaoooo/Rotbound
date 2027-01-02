@@ -60,7 +60,7 @@ function startGame(net, w, hostInfo) {
     net, world, items: DATA.items, recipes: DATA.recipes, art: ART, seed: w.seed, myId: w.id, worldName: w.name,
     host: hostInfo, ips: w.ips || [], port: w.port, isLocal: w.local,
     me: { x: w.spawn.x, y: w.spawn.y }, pred: { x: w.spawn.x, y: w.spawn.y, stamina: 100, dodgeT: 0, kx: 0, ky: 0 }, pending: [], seq: 0, offX: 0, offY: 0,
-    players: [], plSnaps: [], entSnaps: [], drops: [], pings: [], events: w.evs || [], powered: new Set(w.pw || []), rotCache: new Map(), unlocked: new Set(w.rec || []),
+    players: [], plSnaps: [], entSnaps: [], drops: [], pings: [], events: w.evs || [], npcs: new Map((w.npcs || []).map(n => [n.id, n])), powered: new Set(w.pw || []), rotCache: new Map(), unlocked: new Set(w.rec || []),
     time: w.time, clock: w.time.c, inv: null, meState: null, keys: new Set(), mouseL: false, mouseR: false, build: false, dead: false, paused: false,
     explored, generator: generatorFor(String(w.seed)), zoom: 1.375, locked: false, aim: 0, dodgeReq: false, gotFirst: false,
     held() { return G.inv ? G.inv.inv[G.inv.sel] : null; },
@@ -87,7 +87,7 @@ function startGame(net, w, hostInfo) {
     else if (t === 1) {
       const n = dv.getUint16(2, true); const m = new Map(); let o = 8;
       for (let i = 0; i < n; i++, o += 16) m.set(dv.getUint32(o, true), { id: dv.getUint32(o, true), k: dv.getUint8(o + 4), x: dv.getFloat32(o + 5, true), y: dv.getFloat32(o + 9, true), hp: dv.getUint8(o + 13), f: dv.getUint8(o + 14), a: dv.getUint8(o + 15) / 255 * Math.PI * 2 - Math.PI });
-      G.entSnaps.push({ t: performance.now(), m }); if (G.entSnaps.length > 6) G.entSnaps.shift();
+      world.cars = [...m.values()].filter(e => e.k === 33); G.entSnaps.push({ t: performance.now(), m }); if (G.entSnaps.length > 6) G.entSnaps.shift();
     }
   };
   // um bloco mudou: refaz a malha do chunk (e dos vizinhos, se estiver na borda)
@@ -100,7 +100,7 @@ function startGame(net, w, hostInfo) {
     const me = m.me; G.meState = me;
     const wasDead = G.dead; G.dead = !!(mine && mine.f & 2); if (G.dead) G.hud.closeNote();
     const p = G.pred; const bx = p.x, by = p.y;
-    Object.assign(p, { x: me.x, y: me.y, dodgeT: me.dT, dodgeX: me.dX, dodgeY: me.dY, kx: me.kx, ky: me.ky, mvx: me.vx || 0, mvy: me.vy || 0, z: me.z || 0, vz: me.vz || 0, stamina: me.st, exhausted: me.st < 5, downed: !!(mine && mine.f & 1), lying: !!(mine && mine.f & 4), dead: G.dead, fins: me.fn || 0 });
+    Object.assign(p, { x: me.x, y: me.y, dodgeT: me.dT, dodgeX: me.dX, dodgeY: me.dY, kx: me.kx, ky: me.ky, mvx: me.vx || 0, mvy: me.vy || 0, z: me.z || 0, vz: me.vz || 0, stamina: me.st, exhausted: me.st < 5, downed: !!(mine && mine.f & 1), lying: !!(mine && mine.f & 4), dead: G.dead, fins: me.fn || 0, car: me.cr ? { ...me.cr } : null }); G.scene?.ride(me.cr);
     G.pending = G.pending.filter(i => i.s > me.ack);
     for (const i of G.pending) stepPlayer(p, i, world, DT);
     const dx = bx - p.x, dy = by - p.y; const sc = G.scene;
@@ -113,9 +113,10 @@ function startGame(net, w, hostInfo) {
   });
   net.on('fx', (m) => G.scene && G.scene.fx(m.l));
   net.on('tiles', (m) => { for (const c of world.applyTiles(m.l)) G.hud.markChunk(c); });
-  net.on('terr', (m) => { for (let i = 0; i < m.l.length; i += 3) { const x = m.l[i], y = m.l[i + 1], c = world.chunkAt(x, y); if (!c) continue; c.t[(y % CHUNK) * CHUNK + x % CHUNK] = m.l[i + 2]; G.hud.markChunk(c); for (const [a, b] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) { const d = world.chunkAt(x + a, y + b); if (d && G.scene) G.scene.view.mark(d.cx, d.cy, 3); } } });
+  net.on('terr', (m) => { for (let i = 0; i < m.l.length; i += 3) { const x = m.l[i], y = m.l[i + 1], c = world.chunkAt(x, y); if (!c) continue; c.t[(y % CHUNK) * CHUNK + x % CHUNK] = m.l[i + 2]; G.hud.markChunk(c); c.up = null; c.built3 = null; G.scene?.view.markBelow(c.cx, c.cy); for (const [a, b] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) { const d = world.chunkAt(x + a, y + b); if (d && G.scene) G.scene.view.mark(d.cx, d.cy, 3); } } });
   net.on('evs', (m) => { G.events = m.l; });
   net.on('plane', (m) => { G.plane = { ...m, t: performance.now() }; }); net.on('meteor', (m) => { G.meteor = { ...m, t: performance.now() }; });
+  net.on('npcs', (m) => { G.npcs = new Map(m.l.map(n => [n.id, n])); G.hud.npcChanged(); }); net.on('npc', (m) => G.hud.openNpc(m.id));
   net.on('shop', (m) => G.hud.openShop(m));
   net.on('inv', (m) => { G.inv = m; G.hud.setInv(m); });
   net.on('drops', (m) => { G.drops = m.l; });
@@ -130,7 +131,7 @@ function startGame(net, w, hostInfo) {
   net.on('mapg', (m) => G.hud.genMapChunks(m.l));
   net.on('trade', (m) => G.hud.openTrade(m));
   net.on('tradeClose', () => G.hud.closeTrade());
-  net.on('pass', (m) => { G.scene?.fade(); if (m.to !== 2 && !G._sea) audio.play('passage'); G._sea = m.to === 2; G.hud.notice(['De volta à superfície', 'Desceste à mina', 'Debaixo de água. Segura no salto para subir.'][m.to], 'info'); });
+  net.on('pass', (m) => { G.scene?.fade(); if (m.to !== 2 && !G._sea) audio.play(m.text ? 'step_madeira' : 'passage'); G._sea = m.to === 2; G.hud.notice(m.text || ['De volta à superfície', 'Desceste à mina', 'Debaixo de água. Segura no salto para subir.'][m.to], 'info'); });
   net.on('quests', (m) => G.hud.setQuests(m));
   net.on('ach', (m) => G.hud.setAch(m));
   net.on('achv', (m) => { G.hud.achPopup(m); audio.play('victory'); G.hud.chat(null, `Conquista desbloqueada: ${m.title}`); });

@@ -8,10 +8,10 @@
  "spacing": 0,
  "margin": 0,
  "columns": 8,
- "tilecount": 24,
+ "tilecount": 32,
  "image": "rotbound.png",
  "imagewidth": 256,
- "imageheight": 96,
+ "imageheight": 128,
  "tiles": [
   {
    "id": 0,
@@ -252,6 +252,39 @@
      "name": "letra",
      "type": "string",
      "value": "v"
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "type": "Janela",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "j"
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "type": "Escada",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "S"
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "type": "Carro avariado",
+   "properties": [
+    {
+     "name": "letra",
+     "type": "string",
+     "value": "K"
     }
    ]
   }

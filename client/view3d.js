@@ -1,8 +1,9 @@
 // Vista 3D na primeira pessoa (three.js). Só desenha: o estado do jogo vem de G e da cena (scene.js).
 // O mapa (x, y) do jogo fica no plano (X, Z); Y é a altura. Cada chunk tem uma malha de chão, uma de
 // objetos e uma de telhados. Personagens, partículas e efeitos são caixas num só lote instanciado.
+import { SEATS, carDist } from '../shared/car.js';
 import * as THREE from '/lib/three/three.module.js';
-import { CHUNK, CHUNKS, CHUNKS_H, WORLD, isUnder, isSea, layerOf, OBJECTS, O, T, ZT, ZT_BY_ID, ANIMAL_BY_ID, PROJ, PLAYER, PLAYER_COLORS, darknessAt, phaseAt, hash2 } from '../shared/constants.js';
+import { CHUNK, CHUNKS, CHUNKS_H, WORLD, isUp, levelOf, openAir, FLOOR_H, isUnder, isSea, layerOf, OBJECTS, O, T, ZT, ZT_BY_ID, ANIMAL_BY_ID, PROJ, PLAYER, PLAYER_COLORS, darknessAt, phaseAt, hash2 } from '../shared/constants.js';
 import { lineOfSight } from '../shared/world.js';
 import { CAVE_ORE, EDGE_ORDER } from './art.js';
 import { Mold, STRIDE, MOLDS, TREES, DEAD, DECO, BLOCKS, DOORS, FENCE, FENCES, AGAINST_WALL, FREE_TURN, AIM, TERRAIN_INDOOR, WALL_H, CAVE_H, SEA_H, rgb } from './models.js';
@@ -83,6 +84,8 @@ export class Boxes {
     for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) J[c * 3 + r] = B[r] * TMP[c * 3] + B[3 + r] * TMP[c * 3 + 1] + B[6 + r] * TMP[c * 3 + 2];
     for (let r = 0; r < 3; r++) J[9 + r] = B[9 + r] + B[r] * x + B[3 + r] * y + B[6 + r] * z; return this;
   }
+  joint3(ry) { const c = Math.cos(ry), s = Math.sin(ry), J = this.J; for (let r = 0; r < 3; r++) { const a = J[r], b = J[6 + r]; J[r] = a * c - b * s; J[6 + r] = a * s + b * c; } return this; } // roda sobre o próprio eixo
+  joint2(rx) { const c = Math.cos(rx), s = Math.sin(rx), J = this.J; for (let r = 0; r < 3; r++) { const a = J[3 + r], b = J[6 + r]; J[3 + r] = a * c + b * s; J[6 + r] = -a * s + b * c; } return this; }
   box(x, y, z, w, h, d, col, glow = 0) {
     if (this.n >= this.max) return this; const i = this.n++, m = this.m, o = i * 16, J = this.J;
     for (let r = 0; r < 3; r++) { m[o + r] = J[r] * w; m[o + 4 + r] = J[3 + r] * h; m[o + 8 + r] = J[6 + r] * d; m[o + 12 + r] = J[9 + r] + J[r] * x + J[3 + r] * y + J[6 + r] * z; }
@@ -100,14 +103,50 @@ function rot(out, x, y, z, s) { const a = Math.cos(x), b = Math.sin(x), c = Math
 
 // ---------- bonecos ----------
 const SKIN = [0xe0b090, 0xc08a60, 0xf0c8a0, 0x8a5a3a], HAIR = [0x3a2a1a, 0x1a1a1a, 0xa06030, 0x2a1a10];
-export function human(b, c, w, o) { // w = fase do passo; o = { sw, aim, kind }
-  const s = Math.sin(w) * o.move, shirt = PLAYER_COLORS[c], sk = SKIN[c], pants = 0x3c4250;
+export function human(b, c, w, o) { // w = fase do passo; o = { sw, aim, kind, pal }
+  const P = o.pal, s = Math.sin(w) * o.move, shirt = P ? P[0] : PLAYER_COLORS[c], sk = P ? P[1] : SKIN[c], hair = P ? P[2] : HAIR[c], pants = P ? P[3] : 0x3c4250;
   for (const k of [-1, 1]) b.joint(k * 0.11, 0.82, 0, s * k * 0.75).box(0, -0.2, 0, 0.19, 0.42, 0.22, pants).box(0, -0.56, 0.01, 0.17, 0.34, 0.2, pants).box(0, -0.76, 0.05, 0.19, 0.13, 0.32, 0x2a221c);
   b.joint(0, 0.8, 0, 0.04).box(0, 0.3, 0, 0.44, 0.6, 0.26, shirt).box(0, 0.02, 0, 0.46, 0.09, 0.28, 0x3a2a1c).box(0, 0.32, -0.2, 0.34, 0.42, 0.16, 0x5a4a30).box(0.1, 0.32, 0.135, 0.12, 0.1, 0.01, 0xe6e0d0);
-  b.joint(0, 1.43, 0, o.look || 0).box(0, 0.16, 0, 0.27, 0.3, 0.28, sk).box(0, 0.31, -0.02, 0.3, 0.1, 0.32, HAIR[c]).box(0, 0.2, -0.13, 0.29, 0.22, 0.07, HAIR[c]).box(-0.065, 0.17, 0.142, 0.045, 0.045, 0.01, 0x181818).box(0.065, 0.17, 0.142, 0.045, 0.045, 0.01, 0x181818).box(0, 0.1, 0.15, 0.05, 0.06, 0.03, sk);
+  b.joint(0, 1.43, 0, o.look || 0).box(0, 0.16, 0, 0.27, 0.3, 0.28, sk).box(0, 0.31, -0.02, 0.3, 0.1, 0.32, hair).box(0, 0.2, -0.13, 0.29, 0.22, 0.07, hair).box(-0.065, 0.17, 0.142, 0.045, 0.045, 0.01, 0x181818).box(0.065, 0.17, 0.142, 0.045, 0.045, 0.01, 0x181818).box(0, 0.1, 0.15, 0.05, 0.06, 0.03, sk);
   const sw = o.sw || 0;
   for (const k of [-1, 1]) { const r = k < 0; // braço direito (−x) segura o item
     const rx = o.hold && (r || o.two) ? -1.25 + (r ? sw * 1.5 : 0) : -s * k * 0.6; b.joint(k * 0.29, 1.36, 0, rx, 0, r && sw ? sw * 0.4 : o.two && !r ? -0.5 : 0).box(0, -0.15, 0, 0.14, 0.34, 0.17, shirt).box(0, -0.43, 0, 0.12, 0.26, 0.14, sk); }
+}
+// sobreviventes: camisola, pele, cabelo, calças
+const FOLK = [[0x8a5a3c, 0xe0b090, 0x5a3a20, 0x4a4a3c], [0x3f6a5c, 0xf0c8a0, 0xb06a30, 0x35405a], [0x7a3a44, 0xc08a60, 0x1c1814, 0x4c4438], [0x5c6478, 0x8a5a3a, 0x181410, 0x3c3428], [0xa88a40, 0xf0c8a0, 0x8a8078, 0x3a4650], [0x6a4a78, 0xe0b090, 0x2a1a10, 0x403c38], [0x4a6a34, 0xc08a60, 0x6a3a1c, 0x5a4c38], [0x9a5028, 0xe8bc98, 0xd0a860, 0x2e3848]];
+function folk(b, e, n, st, t) {
+  const L = FOLK[(n?.l ?? e.id) % FOLK.length], sw = e.f & 8 ? 0.5 + 0.5 * Math.sin(t * 20) : 0, need = !(e.f & 128) && !(e.f & 64), long = (n?.l ?? 0) & 1; human(b, 0, st.w, { move: st.mv, pal: L, hold: n?.w || e.f & 8, sw });
+  if (long) b.joint(0, 1.43, 0).box(0, 0.06, -0.16, 0.26, 0.34, 0.08, L[2]); if ((n?.l ?? 0) % 3 === 2) b.joint(0, 1.43, 0).box(0, 0.37, 0, 0.32, 0.1, 0.34, 0x6a5a34).box(0, 0.33, 0.2, 0.3, 0.03, 0.14, 0x6a5a34);
+  if (need) for (const k of [-1, 1]) b.joint(k * 0.29, 1.4, 0, 0, 0, k * (2.6 + Math.sin(t * 7 + k) * 0.25)).box(0, -0.3, 0, 0.12, 0.6, 0.14, L[1]); // a acenar
+  if (n?.w || e.f & 8) b.joint(-0.29, 1.36, 0, -1.25 + sw * 1.5).box(0, -0.58, 0.12, 0.05, 0.06, 0.4, 0x5a3a20).box(0, -0.58, 0.42, 0.03, 0.09, 0.42, 0xb8bcc0);
+}
+// carro: o = { c: cor, in: vou lá dentro, on: motor ligado, who: [cor do jogador por lugar], hp, spin, steer, dark }
+const CARC = [0x4a6b86, 0x8a4034, 0x6c7a4a, 0xb8a070];
+function car(b, o, t) {
+  const c = CARC[o.c], d = [0x3a546a, 0x6c3228, 0x54603a, 0x94805a][o.c], k = 0x1c1c1e, gl = 0x1e2a31, j = o.on ? Math.sin(t * 47) * 0.004 : 0, L = o.on && o.dark ? 2.4 : 0.15; b.joint(0, j, 0);
+  b.box(0, 0.36, 0, 1.5, 0.16, 3.34, 0x2a2c2e).box(0, 0.66, 1.18, 1.56, 0.44, 1.06, c).box(0, 0.895, 1.16, 1.3, 0.03, 0.9, d).box(0, 0.66, -1.4, 1.56, 0.46, 0.62, c).box(0, 0.9, -1.42, 1.3, 0.03, 0.46, d);
+  for (const a of [-1, 1]) {
+    b.box(a * 0.75, 0.66, -0.22, 0.07, 0.48, 1.8, c).box(a * 0.79, 0.74, -0.32, 0.012, 0.05, 1.5, d).box(a * 0.795, 0.8, 0.1, 0.02, 0.035, 0.14, 0xb8bcc0);
+    b.box(a * 0.53, 0.66, 1.715, 0.3, 0.17, 0.03, 0xf4ecc8, L).box(a * 0.58, 0.68, -1.715, 0.26, 0.13, 0.03, 0xa02424, o.on ? (o.brake ? 2 : 0.7) : 0.05);
+    b.joint(a * 0.69, 1.13, 0.5, -0.5).box(0, 0, 0, 0.055, 0.62, 0.055, c); b.joint(a * 0.69, 1.13, -1.02, 0.28).box(0, 0, 0, 0.055, 0.56, 0.06, c); b.joint(0, j, 0).box(a * 0.72, 1.12, -0.38, 0.05, 0.54, 0.06, c);
+    for (const z of [1.06, -1.06]) b.joint(a * 0.71, 0.29, z, 0, z > 0 ? -(o.steer || 0) * 0.45 : 0).joint2(o.spin || 0).box(0, 0, 0, 0.19, 0.58, 0.42, k).box(0, 0, 0, 0.185, 0.42, 0.58, k).box(a * 0.09, 0, 0, 0.03, 0.26, 0.26, 0x8a8e92); b.joint(0, j, 0);
+  }
+  b.box(0, 1.415, -0.36, 1.42, 0.06, 1.36, c).box(0, 0.42, 1.74, 1.58, 0.13, 0.08, 0x606366).box(0, 0.42, -1.74, 1.58, 0.13, 0.08, 0x606366).box(0, 0.64, 1.715, 0.66, 0.14, 0.025, 0x1a1c1e).box(0, 0.58, -1.72, 0.34, 0.1, 0.02, 0xe8e4d4);
+  b.box(0, 0.85, 0.56, 1.42, 0.2, 0.26, 0x26282a).box(-0.36, 0.955, 0.47, 0.34, 0.05, 0.1, 0x181a1c, 0.02); // painel
+  for (const [s, r] of SEATS) { const x = -r; b.box(x, 0.55, s, 0.5, 0.16, 0.5, 0x4a3a2c).box(x, 0.86, s - 0.27, 0.48, 0.52, 0.12, 0x57442f); }
+  b.joint(0.36, 0.95, 0.34, -1.05).joint3(-(o.steer || 0) * 1.1); b.box(0, 0, 0.16, 0.2, 0.024, 0.024, k).box(0, 0, -0.16, 0.2, 0.024, 0.024, k).box(0.16, 0, 0, 0.024, 0.024, 0.2, k).box(-0.16, 0, 0, 0.024, 0.024, 0.2, k).box(0.13, 0, 0.13, 0.07, 0.024, 0.07, k).box(-0.13, 0, 0.13, 0.07, 0.024, 0.07, k).box(0.13, 0, -0.13, 0.07, 0.024, 0.07, k).box(-0.13, 0, -0.13, 0.07, 0.024, 0.07, k).box(0, 0, 0, 0.32, 0.025, 0.05, 0x2a2c2e).box(0, 0.01, 0, 0.1, 0.03, 0.1, 0x3a3c3e);
+  if (o.in) { const q = o.me; if (q === 0) for (const a of [-1, 1]) b.box(a * 0.165, 0.01, 0.02, 0.055, 0.05, 0.08, SKIN[o.who[0] ?? 0]); } // as minhas mãos no volante
+  o.who.forEach((p, i) => { if (p == null || o.in && i === o.me) return; const [s, r] = SEATS[i], sh = PLAYER_COLORS[p] ?? 0x6a6a5a, sk = SKIN[p] ?? SKIN[0]; b.joint(-r, 0.62, s).box(0, 0.27, -0.06, 0.4, 0.5, 0.24, sh).box(0, 0.64, -0.03, 0.25, 0.27, 0.25, sk).box(0, 0.76, -0.05, 0.27, 0.08, 0.28, HAIR[p] ?? 0x2a1a10).box(0, 0.05, 0.18, 0.36, 0.14, 0.4, 0x3c4250).box(-0.06, 0.66, 0.1, 0.04, 0.04, 0.01, 0x181818).box(0.06, 0.66, 0.1, 0.04, 0.04, 0.01, 0x181818); for (const a of [-1, 1]) b.box(a * 0.19, 0.3, 0.16, 0.1, 0.11, 0.36, sh); });
+  if (o.hp < 0.35) for (let i = 0; i < 7; i++) { const u = (t * 0.5 + i / 7) % 1, s = 0.1 + u * 0.4; b.joint(Math.sin(i * 9) * 0.2, 0.95 + u * 1.7, 1.2 - u * 0.5).box(0, 0, 0, s * (1 - u * 0.4), s, s, o.hp > 0 ? 0x9a9a98 : 0x2c2a28); }
+}
+function dog(b, w, mv, t, o) {
+  const c = 0xa8743c, c2 = 0xf0e2c8, d = 0x4a3020, s = Math.sin(w) * (0.1 + mv * 0.7), sit = !o.run && mv < 0.08 && !o.down; const by = sit ? 0.36 : 0.44;
+  for (const k of [-1, 1]) for (const f of [-1, 1]) b.joint(k * 0.1, by, f * 0.22, sit && f < 0 ? -1.1 : s * k * f).box(0, -by / 2, 0, 0.08, by, 0.09, f > 0 ? c2 : c);
+  b.joint(0, by + 0.04, 0, sit ? -0.42 : 0).box(0, 0, 0, 0.25, 0.24, 0.58, c).box(0, -0.06, 0.08, 0.2, 0.16, 0.4, c2).box(0, 0.11, -0.05, 0.2, 0.04, 0.44, d);
+  b.joint(0, by + 0.06, -0.28, 0.9 - (sit ? 0.5 : 0), Math.sin(t * (o.tame ? 14 : 4)) * 0.5).box(0, 0.02, -0.14, 0.06, 0.07, 0.3, c).box(0, 0.02, -0.3, 0.05, 0.06, 0.08, c2);
+  const hy = by + (sit ? 0.36 : 0.24), hz = sit ? 0.26 : 0.36; b.joint(0, hy, hz, o.atk ? Math.sin(t * 22) * 0.4 : Math.sin(t * 1.3) * 0.08, 0, o.down ? 0 : Math.sin(t * 0.7) * 0.1).box(0, 0, 0, 0.2, 0.19, 0.2, c).box(0, -0.04, 0.15, 0.11, 0.1, 0.16, c2).box(0, 0, 0.235, 0.05, 0.04, 0.02, 0x181010).box(0, 0.08, 0.05, 0.05, 0.04, 0.14, c2);
+  for (const k of [-1, 1]) b.box(k * 0.11, 0.04, -0.03, 0.03, 0.17, 0.1, d).box(k * 0.06, 0.035, 0.102, 0.03, 0.03, 0.01, 0x100c0a); if (!o.down && Math.sin(t * 0.6) > 0) b.box(0, -0.1, 0.17, 0.05, 0.02, 0.12, 0xe06a70);
+  if (o.tame) b.joint(0, hy - 0.11, hz - 0.06, 0.3).box(0, 0, 0, 0.2, 0.05, 0.2, 0xc8302c).box(0, -0.04, 0.1, 0.04, 0.05, 0.02, 0xf0c840, 0.2);
 }
 const ZLOOK = {
   errante: { sk: 0x7f9560, sh: 0x5a5f78, pa: 0x4a4238, s: 1 }, corredor: { sk: 0x93a070, sh: 0x8c4a3c, pa: 0x38404c, s: 0.96, lean: 0.4, w: 0.85 }, brutamontes: { sk: 0x6c8254, sh: 0x4c4438, pa: 0x33302c, s: 1.3, w: 1.5 },
@@ -226,12 +265,20 @@ export class View3D {
   cornerH(x, y) {
     const w = this.G.world;
     if (isSea(y)) { let f = 1; for (let j = -3; j < 3 && f; j++) for (let i = -3; i < 3; i++) { const t = w.getT(x + i, y + j); if (t !== T.FUNDO && t !== T.VAZIO) { const d = Math.max(i < 0 ? -i - 1 : i, j < 0 ? -j - 1 : j); f = Math.min(f, d / 3); } } return ((this.noise(x * 1.3, y * 1.3) - 0.5) * 1.3 + (hash2(x, y, 72) - 0.5) * 0.1) * f; }
-    if (isUnder(y)) return (hash2(x, y, 72) - 0.5) * 0.06;
+    if (isUp(y)) return 0; if (isUnder(y)) return (hash2(x, y, 72) - 0.5) * 0.06;
     let k = 1; const cx = Math.floor(x / CHUNK), cy = Math.floor(y / CHUNK);
     for (let j = cy - 1; j <= cy + 1 && k > 0; j++) for (let i = cx - 1; i <= cx + 1; i++) if (i >= 0 && j >= 0 && i < CHUNKS && this.built(i, j)) { const dx = Math.max(i * CHUNK - x, 0, x - (i + 1) * CHUNK), dy = Math.max(j * CHUNK - y, 0, y - (j + 1) * CHUNK); k = Math.min(k, clamp(Math.hypot(dx, dy) / 9, 0, 1)); }
     let wet = 0; for (const [a, b] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) if (WATER.has(w.getT(x + a, y + b))) wet++;
     const h = (this.noise(x, y) - 0.5) * 1.15 * k + (k ? (hash2(x, y, 73) - 0.5) * 0.05 : 0); return wet ? Math.min(h * (1 - wet / 4), 0.05) - wet * 0.17 : h;
   }
+  // andares: cada camada desenha-se no seu sítio em relação àquela onde estou
+  offset(c) { const L = (c.cy / CHUNKS) | 0, M = layerOf(this.G.me.y); return L === M ? [0, 0] : [(levelOf(L) - levelOf(M)) * FLOOR_H, (M - L) * WORLD]; }
+  layers() { const M = layerOf(this.G.me.y); return openAir(M) ? [0, 3, 4] : [M]; }
+  hasFloor(x, y) { return this.G.world.getT(x, y) !== T.VAZIO; }
+  covered(X, Y) { const l = layerOf(Y); return l === 0 ? this.hasFloor(X, Y + WORLD * 3) : l === 3 && this.hasFloor(X, Y + WORLD); }
+  up(c) { if (c.up == null) c.up = c.t.some(t => t !== T.VAZIO); return c.up; }
+  settle() { const o0 = layerOf(this.G.me.y); for (const c of this.chunks.values()) { const [h, z] = this.offset(c), y0 = c.cy * CHUNK + z; for (const n of ['ground', 'obj', 'roof', 'water']) if (c[n]) c[n].position.set(c.cx * CHUNK, h + (n === 'water' ? -0.17 : 0), y0); } this.mlay = o0; }
+  hAt(e) { return e.lo ? this.height(e.x, e.y0) + e.lo * FLOOR_H : this.height(e.x, e.y); } // e.lo: andares acima ou abaixo de mim
   height(x, y) { const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j; const c = this.chunks.get(((i / CHUNK) | 0) + ((j / CHUNK) | 0) * CHUNKS); let a, b, d, e;
     if (c?.H) { const q = (j % CHUNK) * 33 + (i % CHUNK); a = c.H[q]; b = c.H[q + 1]; d = c.H[q + 33]; e = c.H[q + 34]; } else { a = this.cornerH(i, j); b = this.cornerH(i + 1, j); d = this.cornerH(i, j + 1); e = this.cornerH(i + 1, j + 1); }
     return lerp(lerp(a, b, u), lerp(d, e, u), v); }
@@ -241,19 +288,20 @@ export class View3D {
   markAll() { for (const c of this.chunks.values()) c.dirty = 3; }
   // bits: 1 = objetos, 2 = chão
   mark(cx, cy, bits = 1) { const c = this.chunks.get(cx + cy * CHUNKS); if (c) c.dirty |= bits; }
-  loaded(cx, cy) { for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const a = cx + i, b = cy + j; if (a < 0 || b < 0 || a >= CHUNKS || b >= CHUNKS_H) continue; if (!this.G.world.chunks.has(a + b * CHUNKS)) return false; } return true; }
-  chunkLoaded(cx, cy) { this.mark(cx, cy, 3); }
+  loaded(cx, cy) { for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const a = cx + i, b = cy + j; if (a < 0 || b < 0 || a >= CHUNKS || b >= CHUNKS_H || ((b / CHUNKS) | 0) !== ((cy / CHUNKS) | 0) || cy >= CHUNKS * 3 && (i || j)) continue; if (!this.G.world.chunks.has(a + b * CHUNKS)) return false; } return true; }
+  chunkLoaded(cx, cy) { this.mark(cx, cy, 3); this.markBelow(cx, cy); }
+  markBelow(cx, cy) { const L = (cy / CHUNKS) | 0; if (L === 3) this.mark(cx, cy - 3 * CHUNKS, 1); else if (L === 4) this.mark(cx, cy - CHUNKS, 1); }
   drop(k) { const c = this.chunks.get(k); if (!c) return; for (const n of ['ground', 'obj', 'roof', 'water']) { const m = c[n]; if (m) { this.scene.remove(m); m.geometry.dispose(); } } c.tex?.dispose(); c.ground?.material.dispose(); this.chunks.delete(k); }
   stream() { // constrói as malhas em falta, as mais próximas primeiro
-    const me = this.G.me, pcx = Math.floor(me.x / CHUNK), pcy = Math.floor(me.y / CHUNK), R = Math.min(3, Math.ceil(this.far / CHUNK)); let best = null, bd = 1e9; const under = layerOf(me.y);
-    for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
-      const cx = pcx + i, cy = pcy + j, k = cx + cy * CHUNKS; if (cx < 0 || cy < 0 || cx >= CHUNKS || cy >= CHUNKS_H || layerOf(cy * CHUNK) !== under) continue;
-      const dx = Math.max(cx * CHUNK - me.x, 0, me.x - (cx + 1) * CHUNK), dy = Math.max(cy * CHUNK - me.y, 0, me.y - (cy + 1) * CHUNK), d = Math.hypot(dx, dy); if (d > this.far + 4) continue;
+    const me = this.G.me, pcx = Math.floor(me.x / CHUNK), pcy = Math.floor(me.y / CHUNK), R = Math.min(3, Math.ceil(this.far / CHUNK)); let best = null, bd = 1e9; const pby = pcy % CHUNKS, my = me.y % WORLD, LY = this.layers(); if (this.mlay !== layerOf(me.y)) this.settle();
+    for (const L of LY) for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
+      const cx = pcx + i, by = pby + j, cy = by + L * CHUNKS, k = cx + cy * CHUNKS; if (cx < 0 || by < 0 || cx >= CHUNKS || by >= CHUNKS) continue; if (L > 2) { const wc = this.G.world.chunks.get(k); if (!wc || !this.up(wc) && L !== layerOf(me.y)) continue; }
+      const dx = Math.max(cx * CHUNK - me.x, 0, me.x - (cx + 1) * CHUNK), dy = Math.max(by * CHUNK - my, 0, my - (by + 1) * CHUNK), d = Math.hypot(dx, dy); if (d > this.far + 4) continue;
       const c = this.chunks.get(k); if (c && !c.dirty) continue; if (!c && !this.loaded(cx, cy)) continue;
       const pr = d - (c && c.dirty === 1 ? 20 : 0); if (pr < bd) { bd = pr; best = [cx, cy, k, c]; }
     }
-    if (best) { const [cx, cy, k] = best; let c = best[3]; if (!c) { c = { cx, cy, dirty: 3 }; this.chunks.set(k, c); } if (c.dirty & 2) this.buildGround(c); this.buildObjects(c); c.dirty = 0; }
-    if (this.frame % 60 === 0) for (const [k, c] of this.chunks) if (Math.abs(c.cx - pcx) > R + 1 || Math.abs(c.cy - pcy) > R + 1) this.drop(k);
+    if (best) { const [cx, cy, k] = best; let c = best[3]; if (!c) { c = { cx, cy, dirty: 3 }; this.chunks.set(k, c); } if (c.dirty & 2) this.buildGround(c); this.buildObjects(c); c.dirty = 0; this.settle(); }
+    if (this.frame % 60 === 0) for (const [k, c] of this.chunks) if (Math.abs(c.cx - pcx) > R + 1 || Math.abs(c.cy % CHUNKS - pby) > R + 1 || !LY.includes((c.cy / CHUNKS) | 0)) this.drop(k);
     return !!best;
   }
   ready() { const me = this.G.me; return this.chunks.has(Math.floor(me.x / CHUNK) + Math.floor(me.y / CHUNK) * CHUNKS); }
@@ -264,7 +312,7 @@ export class View3D {
     if (!c.cv) { c.cv = document.createElement('canvas'); c.cv.width = c.cv.height = CHUNK * PXT; } const ctx = c.cv.getContext('2d'); ctx.imageSmoothingEnabled = false;
     const put = (n, x, y) => { const f = art.frames[n]; if (f) ctx.drawImage(art.atlas, f.x, f.y, f.w, f.h, x * PXT, y * PXT, PXT, PXT); };
     for (let y = 0; y < CHUNK; y++) for (let x = 0; x < CHUNK; x++) {
-      const t = src.t[y * CHUNK + x], X = x0 + x, Y = y0 + y, wet = WATER.has(t), rot = ROT_TERRAIN.has(t) && this.G.scene.isRot(X, Y);
+      const t = src.t[y * CHUNK + x]; if (t === T.VAZIO && isUp(y0)) continue; const X = x0 + x, Y = y0 + y, wet = WATER.has(t), rot = ROT_TERRAIN.has(t) && this.G.scene.isRot(X, Y);
       put((rot && !wet ? 'r' + t : 't' + (wet ? T.LAMA : t)) + '_' + ((hash2(X, Y, 11) * 4) | 0), x, y); if (wet) { ctx.fillStyle = 'rgba(30,50,60,.45)'; ctx.fillRect(x * PXT, y * PXT, PXT, PXT); }
       const pri = rot && !wet ? 50 : wet ? 1 : PRI[t] || 0;
       if (pri) for (let d = 0; d < 4; d++) { const nx = X + DIRS[d][0], ny = Y + DIRS[d][1], nt = w.getT(nx, ny), np = PRI[nt]; if (!np || WATER.has(nt)) continue; const nr = ROT_TERRAIN.has(nt) && this.G.scene.isRot(nx, ny); if ((nr ? 50 : np) > pri) put((nr ? 'er_' : 'e' + nt + '_') + d + '_' + ((X + Y) & 1), x, y); }
@@ -278,7 +326,7 @@ export class View3D {
       const i = y * n + x; pos[i * 3] = x; pos[i * 3 + 1] = H[i]; pos[i * 3 + 2] = y; const dx = h(x - 1, y) - h(x + 1, y), dy = h(x, y - 1) - h(x, y + 1), l = Math.hypot(dx, 2, dy); nor[i * 3] = dx / l; nor[i * 3 + 1] = 2 / l; nor[i * 3 + 2] = dy / l; uv[i * 2] = x / 32; uv[i * 2 + 1] = y / 32;
       let s = 0; for (const [a, b] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) s += this.indoor(x0 + x + a, y0 + y + b) ? 0.34 : 1; sky[i] = under ? 0 : s / 4;
     }
-    const idx = new Uint16Array(CHUNK * CHUNK * 6); let q = 0; for (let y = 0; y < CHUNK; y++) for (let x = 0; x < CHUNK; x++) { const a = y * n + x; idx[q++] = a; idx[q++] = a + n; idx[q++] = a + 1; idx[q++] = a + 1; idx[q++] = a + n; idx[q++] = a + n + 1; }
+    const idx = new Uint16Array(CHUNK * CHUNK * 6); let q = 0; for (let y = 0; y < CHUNK; y++) for (let x = 0; x < CHUNK; x++) { if (isUp(y0) && src.t[y * CHUNK + x] === T.VAZIO) continue; const a = y * n + x; idx[q++] = a; idx[q++] = a + n; idx[q++] = a + 1; idx[q++] = a + 1; idx[q++] = a + n; idx[q++] = a + n + 1; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('aSky', new THREE.BufferAttribute(sky, 1)); g.setIndex(new THREE.BufferAttribute(idx, 1));
     if (c.ground) { c.ground.geometry.dispose(); c.ground.geometry = g; } else { c.ground = new THREE.Mesh(g, patch(lambert({ map: c.tex, side: THREE.FrontSide }), 'ground')); c.ground.position.set(x0, 0, y0); c.ground.receiveShadow = true; S.add(c.ground); } g.computeBoundingSphere();
     // água
@@ -298,7 +346,7 @@ export class View3D {
       const [dx, dy] = DIRS[d]; if (this.full(X + dx, Y + dy)) continue; any = true;
       // P(u, h, p): u ao longo da face (0..1), h altura, p saliência
       const tx = -dy, ty = dx, P = (u, h, p = 0) => [dx * (0.5 + p) + tx * (u - 0.5), h, dy * (0.5 + p) + ty * (u - 0.5)];
-      const Q = (u0, u1, h0, h1, col, p = 0, op) => m.quad(P(u1, h0, p), P(u0, h0, p), P(u0, h1, p), P(u1, h1, p), col, op); const B = -0.7;
+      const Q = (u0, u1, h0, h1, col, p = 0, op) => m.quad(P(u1, h0, p), P(u0, h0, p), P(u0, h1, p), P(u1, h1, p), col, op); const B = isUp(Y) ? WALL_H - FLOOR_H : -0.7;
       if (st === 'rocha') { // superfície irregular que bate certo com o bloco do lado
         const J = (u, h) => { const wx = X + 0.5 + dx * 0.5 + tx * (u - 0.5), wy = Y + 0.5 + dy * 0.5 + ty * (u - 0.5), e = (s) => (hash2(Math.round(wx * 2), Math.round(wy * 2), s + Math.round(h * 4)) - 0.5) * 0.3; const edge = u === 0 || u === 1; return [dx * 0.5 + tx * (u - 0.5) + (edge ? 0 : dx * (e(300) - 0.08)), h + (h > 0 && h < H ? e(340) * 0.6 : 0), dy * 0.5 + ty * (u - 0.5) + (edge ? 0 : dy * (e(300) - 0.08))]; };
         const hs = H > 5 ? [-0.5, 0.9, 2.2, 3.8, 5.6, H] : [-0.2, 0.7, 1.5, 2.3, H]; for (let j = 0; j < hs.length - 1; j++) for (let i = 0; i < 2; i++) { const a = J((i + 1) / 2, hs[j]), b = J(i / 2, hs[j]), e = J(i / 2, hs[j + 1]), f = J((i + 1) / 2, hs[j + 1]); m.tri(a, b, e, tone(j * 2 + i, d)); m.tri(a, e, f, tone(j * 2 + i + 9, d)); }
@@ -315,7 +363,7 @@ export class View3D {
         else { Q(0, 1, 0.28, 1.5, tn(0)); Q(0, 1, 1.5, H, tn(1)); if (hash2(X, Y, d + 65) < 0.3) { Q(0.15, 0.6, 0.9, 1.35, 0x8a5a42, 0.004); Q(0.3, 0.75, 1.1, 1.6, 0x96644a, 0.005); } }
       }
     }
-    if (!roofed && (any || !cave)) { const h = H + (cave ? 0 : 0); m.quad([-0.5, h, -0.5], [-0.5, h, 0.5], [0.5, h, 0.5], [0.5, h, -0.5], cave ? 0x17141c : tone(20, 0)); }
+    if (!roofed && !this.covered(X, Y) && (any || !cave)) { const h = H + (cave ? 0 : 0); m.quad([-0.5, h, -0.5], [-0.5, h, 0.5], [0.5, h, 0.5], [0.5, h, -0.5], cave ? 0x17141c : tone(20, 0)); }
     return m.v.length ? m.done() : null;
   }
   buildObjects(c) {
@@ -337,7 +385,8 @@ export class View3D {
         else if (MOLDS[o]) { const v = MOLDS[o]; let a = 0; if (FREE_TURN.has(o)) a = r * 6.28; else if (AGAINST_WALL.has(o)) { for (let d = 0; d < 4; d++) if (this.wallish(X + DIRS[d][0], Y + DIRS[d][1])) { a = [0, -Math.PI / 2, Math.PI, Math.PI / 2][d]; break; } } else if (!OBJECTS[o].built) a = ((r * 4) | 0) * Math.PI / 2; put(v[(r2 * v.length) | 0], cxm, cym, a, OBJECTS[o].regrow || o === O.ERVA_ALTA || o === O.ROCHA ? 0.9 + r2 * 0.25 : 1, sky); }
       }
       // telhados e tetos de caverna
-      if (ind) { const k = (a, b) => this.roofH(c, src, x + a, y + b), tile = t === T.SOALHO, m = new Mold(), h0 = WALL_H; const a = k(0, 0), b = k(1, 0), e = k(1, 1), f = k(0, 1), s = tile ? 0.42 : 0.07, f1 = 0.9 + r * 0.2, cc = tile ? [0x7c3f30, 0x8a4836][(x + y) & 1] : 0x55585a, c2 = ((cc >> 16) * f1 | 0) << 16 | ((cc >> 8 & 255) * f1 | 0) << 8 | ((cc & 255) * f1 | 0);
+      if (ind && this.covered(X, Y)) { if (!BLOCKS[o]) { const m = new Mold(); m.quad([-0.5, WALL_H, -0.5], [0.5, WALL_H, -0.5], [0.5, WALL_H, 0.5], [-0.5, WALL_H, 0.5], t === T.SOALHO ? 0x6a4e34 : 0xa8aaa6); if (t === T.SOALHO && (X & 1) === 0) m.box(0, WALL_H - 0.1, 0, 0.12, 0.1, 1, 0x4c3622); R.push(m.done(), cxm, cym, 0, 1, 0.34, 1, 1); rn += R[R.length - 8].length / STRIDE; } }
+      else if (ind) { const k = (a, b) => this.roofH(c, src, x + a, y + b), tile = t === T.SOALHO, m = new Mold(), h0 = WALL_H; const a = k(0, 0), b = k(1, 0), e = k(1, 1), f = k(0, 1), s = tile ? 0.42 : 0.07, f1 = 0.9 + r * 0.2, cc = tile ? [0x7c3f30, 0x8a4836][(x + y) & 1] : 0x55585a, c2 = ((cc >> 16) * f1 | 0) << 16 | ((cc >> 8 & 255) * f1 | 0) << 8 | ((cc & 255) * f1 | 0);
         const U2 = (q) => h0 + 0.12 + q * s, A = [-0.5, U2(a), -0.5], BB = [0.5, U2(b), -0.5], E = [0.5, U2(e), 0.5], F = [-0.5, U2(f), 0.5]; m.tri(A, F, E, c2).tri(A, E, BB, c2); if (!BLOCKS[o]) m.quad([-0.5, h0, -0.5], [0.5, h0, -0.5], [0.5, h0, 0.5], [-0.5, h0, 0.5], tile ? 0x6a4e34 : 0xa8aaa6);
         if (!BLOCKS[o] && tile && (X & 1) === 0) m.box(0, h0 - 0.1, 0, 0.12, 0.1, 1, 0x4c3622); for (let d = 0; d < 4; d++) { const [dx, dy] = DIRS[d]; if (!this.indoor(X + dx, Y + dy)) m.box(dx * 0.6, h0 - 0.06, dy * 0.6, dx ? 0.28 : 1.24, 0.19, dy ? 0.28 : 1.24, tile ? 0x5c2e24 : 0x484b4d); }
         R.push(m.done(), cxm, cym, 0, 1, 0.34, 1, 1); rn += R[R.length - 8].length / STRIDE; }
@@ -384,12 +433,13 @@ export class View3D {
   // marcha ao longo do olhar: devolve { x, y, tx, ty, o, ent, px, py, d } — px/py é o bloco livre antes do alvo
   pick(ents) {
     const me = this.G.me, w = this.G.world, cp = Math.cos(this.pitch), dx = Math.cos(this.yaw) * cp, dz = Math.sin(this.yaw) * cp, dy = Math.sin(this.pitch), y0 = this.height(me.x, me.y) + (me.z || 0) + this.eyeH; let px = Math.floor(me.x), py = Math.floor(me.y);
-    const wet = isSea(me.y), near = ents.filter(e => e.k < 40 && (e.x - me.x) * Math.cos(this.yaw) + (e.y - me.y) * Math.sin(this.yaw) > 0 && Math.hypot(e.x - me.x, e.y - me.y) < 26);
+    const wet = isSea(me.y), high = isUp(me.y), lev = levelOf(layerOf(me.y)), near = ents.filter(e => e.k < 40 && e.id !== this.G.pred.car?.id && (e.x - me.x) * Math.cos(this.yaw) + (e.y - me.y) * Math.sin(this.yaw) > 0 && Math.hypot(e.x - me.x, e.y - me.y) < 26);
     for (let t = 0.2; t < 26; t += t < 6 ? 0.05 : 0.15) {
-      const x = me.x + dx * t, z = me.y + dz * t, y = y0 + dy * t, tx = Math.floor(x), ty = Math.floor(z), h = y - this.height(x, z);
-      for (const e of near) { const r = (e.k < 20 ? ZT[ZT_BY_ID[e.k]].r : 0.35) + 0.08, H = e.k === ZT.rei.id ? 3.6 : e.k === ZT.rastejante.id ? 0.75 : e.k < 20 ? 1.85 : e.k === 20 || e.k === 28 ? 0.55 : e.k === 30 ? 1.5 : e.k === 29 ? 1 : 1.4, hb = wet ? (this.anim.get(e.id)?.hb || 0) - (e.k > 22 ? 0.35 : 0) : 0; if (h > hb - 0.1 && h < hb + (e.k > 22 ? 0.75 : H) && Math.hypot(e.x - x, e.y - z) < r) return { x: e.x, y: e.y, tx: Math.floor(e.x), ty: Math.floor(e.y), o: 0, ent: e, px, py, d: t }; }
+      const x = me.x + dx * t, z = me.y + dz * t, y = y0 + dy * t, tx = Math.floor(x), ty = Math.floor(z), air = high && !this.hasFloor(tx, ty), h = y - (air ? -lev * FLOOR_H : this.height(x, z)); // air: fora do andar, por cima da rua
+      for (const e of near) { if (e.k === 33) { if (h < 1.5 && h > 0 && carDist(e, x, z) === 0) return { x, y: z, tx, ty, o: 0, ent: e, px, py, d: t }; continue; } const r = (e.k < 20 ? ZT[ZT_BY_ID[e.k]].r : 0.35) + 0.08, H = e.k === ZT.rei.id ? 3.6 : e.k === ZT.rastejante.id ? 0.75 : e.k < 20 ? 1.85 : e.k === 20 || e.k === 28 ? 0.55 : e.f & 64 && e.k > 30 ? 0.6 : e.k === 31 ? 0.95 : e.k === 32 ? 1.8 : e.k === 30 ? 1.5 : e.k === 29 ? 1 : 1.4, hb = wet ? (this.anim.get(e.id)?.hb || 0) - (e.k > 22 ? 0.35 : 0) : 0; const eh = e.lo ? y - this.hAt(e) : h; if (eh > hb - 0.1 && eh < hb + (wet && e.k > 22 ? 0.75 : H) && Math.hypot(e.x - x, e.y - z) < r) return { x: e.x, y: e.y, tx: Math.floor(e.x), ty: Math.floor(e.y), o: 0, ent: e, px, py, d: t }; }
       const o = w.getO(tx, ty);
       if (wet && y > SURF) return { x, y: z, tx, ty, o: 0, px, py, d: t };
+      if (o === O.JANELA && h > 0.95 && h < 1.98) continue; // olha-se pela janela
       if (o) { const a = this.full(tx, ty) ? [BLOCKS[o] && o !== O.ROCHA_FUNDA ? 2.6 : wet ? SEA_H : 3, 0.5] : AIM[o]; if (h < a[0] && (a[1] >= 0.5 || Math.max(Math.abs(x - tx - 0.5), Math.abs(z - ty - 0.5)) < a[1])) return { x: tx + 0.5, y: ty + 0.5, tx, ty, o, px, py, d: t }; } else { px = tx; py = ty; }
       if (h <= 0) return { x, y: z, tx, ty, o: 0, px, py, d: t };
     }
@@ -407,6 +457,7 @@ export class View3D {
     for (const l of this.lights) put(l.x, l.y, l.r * 1.15 * (l.flick ? 1 + Math.sin(now / 90 + l.x) * 0.04 + Math.sin(now / 37 + l.y) * 0.02 : 1), l.c || 0xffa040, 0.95 * amt);
     for (const f of G.scene.flashes) put(f.x, f.y, (f.r || 4) * 1.2, 0xffc070, 1);
     for (const p of G.players) { if (p.f & 2) continue; const mine = p.id === G.myId; if (mine && this.fly < 0.3) continue; const q = mine ? me : this.plPos?.get(p.id) || p, a = mine ? G.aim : q.a ?? p.a; put(q.x, q.y, 3.8, 0xfff0d0, 0.6 * amt); x.save(); x.translate((q.x - X0) * k, (q.y - Y0) * k); x.rotate(a); x.globalAlpha = 0.9 * amt; x.drawImage(G.art.cone, 0, -12.5 * k, 12.5 * k, 25 * k); x.restore(); }
+    for (const e of this.ents || []) if (e.k === 33 && e.f & 8) { const my = G.pred.car?.id === e.id, a = my ? G.scene.carA ?? e.a : e.a, q = my ? me : e; x.save(); x.translate((q.x + Math.cos(a) * 1.4 - X0) * k, (q.y + Math.sin(a) * 1.4 - Y0) * k); x.rotate(a); x.globalAlpha = clamp(1.25 * amt, 0, 1); for (let i = 0; i < 2; i++) x.drawImage(G.art.cone, 0, -11 * k, 19 * k, 22 * k); x.restore(); put(q.x + Math.cos(a) * 7, q.y + Math.sin(a) * 7, 8, 0xffe8c0, 0.9 * amt); put(q.x, q.y, 3, 0xffe8c0, 0.5 * amt); }
     for (const e of this.ents || []) if (e.k === PROJ.fogo) put(e.x, e.y, 5, 0xff8030, 0.8);
     x.globalAlpha = 1; this.lmTex.needsUpdate = true; return day;
   }
@@ -447,41 +498,48 @@ export class View3D {
 
   render(scene, dt, t, ents, plPos, vis) {
     const G = this.G, me = G.me, B = this.boxes, s = G.meState, now = performance.now(); this.frame++; this.ents = ents; this.plPos = plPos; U.uT.value = t;
-    const under = layerOf(me.y), sea = under === 2, swim = sea || !under && !(me.z > 0) && G.world.getT(Math.floor(me.x), Math.floor(me.y)) === T.AGUA_FUNDA, dark = under === 1 ? 1 : G.time.fin ? 1 : darknessAt(G.clock);
+    const lay = layerOf(me.y), under = lay > 2 ? 0 : lay, sea = under === 2, swim = sea || !under && !(me.z > 0) && G.world.getT(Math.floor(me.x), Math.floor(me.y)) === T.AGUA_FUNDA, dark = under === 1 ? 1 : G.time.fin ? 1 : darknessAt(G.clock);
     if ((this.scanT -= dt) < 0) { this.scanT = 0.15; this.scan(); } this.stream(); if (this.frame < 40 || !this.ready()) this.stream();
     { const W = this.wx, k = G.time.w || 'limpo', q = 1 - Math.exp(-dt * 0.45), to = { limpo: [0, 0, 0], nublado: [0.75, 0, 0], chuva: [1, 0.75, 0.08], trovoada: [1.1, 1, 0.12], nevoeiro: [0.7, 0, 1] }[k]; if (!W.on) { [W.cloud, W.rain, W.fog] = to; W.on = 1; } W.cloud = lerp(W.cloud, to[0], q); W.rain = lerp(W.rain, to[1], q); W.fog = lerp(W.fog, to[2], q); } U.uSea.value = sea ? 1 - dark * 0.85 : 0; this.atmosphere(dark, under, t); this.surf.visible = sea; this.surf.position.set(me.x, SURF, me.y); this.surfM.color.copy(cssLin(0x8fe0ee)).lerp(cssLin(0x16384a), dark); this.light(dark, under);
     // câmara
     const mine = G.players.find(p => p.id === G.myId), down = mine && mine.f & 1, lying = mine && mine.f & 4, dead = G.dead; const a = this.state('me', me.x, me.y); this.step(a, me.x, me.y, dt);
-    const gy0 = this.height(me.x, me.y), eh = swim ? (sea ? dead ? 0.3 : 0.9 : 0.22 - gy0 + Math.sin(t * 1.7) * 0.05) : dead ? 0.25 : down ? 0.5 : lying ? 0.75 : mine && mine.f & 8 ? 0.95 : EYE; this.eyeH = lerp(this.eyeH, eh, 1 - Math.exp(-dt * 12)); if (me.z > 0) a.mv *= 0.8; const bobK = this.S.get('balanco') * a.mv * (1 - this.fly); const gy = this.height(me.x, me.y); this.gy = this.gy == null || Math.abs(gy - this.gy) > 2 ? gy : lerp(this.gy, gy, 1 - Math.exp(-dt * 14));
+    const gy0 = this.height(me.x, me.y), eh = swim ? (sea ? dead ? 0.3 : 0.9 : 0.22 - gy0 + Math.sin(t * 1.7) * 0.05) : dead ? 0.25 : G.pred.car ? 1.2 : down ? 0.5 : lying ? 0.75 : mine && mine.f & 8 ? 0.95 : EYE; this.eyeH = lerp(this.eyeH, eh, 1 - Math.exp(-dt * 12)); if (me.z > 0) a.mv *= 0.8; if (G.pred.car) a.mv = 0; const bobK = this.S.get('balanco') * a.mv * (1 - this.fly); const gy = this.height(me.x, me.y); this.gy = this.gy == null || Math.abs(gy - this.gy) > 2 ? gy : lerp(this.gy, gy, 1 - Math.exp(-dt * 14));
     const cam = this.cam; this.shake = Math.max(0, this.shake - dt * 2.2); const sh = this.shake * this.shake * this.S.get('tremor') * 0.3;
     this._e.set(this.pitch + (Math.random() - 0.5) * sh, -this.yaw - Math.PI / 2 + (Math.random() - 0.5) * sh, Math.cos(a.w * 0.5) * 0.006 * bobK + (down || dead ? 0.35 : 0) + (Math.random() - 0.5) * sh); this._q.setFromEuler(this._e); this._v2.set(me.x, this.gy + (me.z || 0) + this.eyeH + Math.sin(a.w) * 0.035 * bobK, me.y);
+    if (G.pred.car && this.myCar && scene.carA != null) { const [s, r] = SEATS[G.pred.car.s], A = scene.carA, F = s - 0.06; this._v2.set(me.x + Math.cos(A) * F - Math.sin(A) * r, this.myCar.y + 1.2, me.y + Math.sin(A) * F + Math.cos(A) * r); } else this.myCar = null; // sentado no carro
     const f = this.fly = vis; const fl = f * f * (3 - 2 * f); cam.fov = lerp(this.fov, 50, fl); if (fl > 0) { const hTop = this.hgt / 32 / G.zoom / 2 / Math.tan(50 * Math.PI / 360); this._v2.lerp(this._v.set(me.x, hTop, me.y), fl * fl); this._q.slerp(this._top, fl); } cam.position.copy(this._v2); cam.quaternion.copy(this._q); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); this.sky.position.copy(cam.position);
     U.uTorch.value = (sea ? Math.max(0.35, dark) : under ? 1 : Math.max(dark, this.indoor(Math.floor(me.x), Math.floor(me.y)) ? 0.5 : 0)) * (1 - smooth(0, 0.4, f)) * (dead ? 0.15 : 1);
-    for (const c of this.chunks.values()) { if (c.roof) c.roof.visible = f < 0.12; }
+    for (const c of this.chunks.values()) { const L = (c.cy / CHUNKS) | 0, own = L === lay, on = own || f < 0.12; if (c.roof) c.roof.visible = f < 0.12; if (c.obj) c.obj.visible = on; if (c.ground) c.ground.visible = on; if (c.water) c.water.visible = on; }
     for (let i = 0, L = [...scene.hitAnims].slice(-6); i < 6; i++) { const h = U.uHit.value[i], e = L[i]; if (!e) { h.z = -1; continue; } const q = (now - e[1]) / 260; if (q > 1) { scene.hitAnims.delete(e[0]); h.z = -1; continue; } const [hx, hy] = e[0].split(','); h.set(+hx, +hy, q); }
     // bonecos
-    B.begin(); let bn = 0; const blob = (x, y, r) => { if (bn < 400 && !sea) { this._m.makeScale(r, 1, r).setPosition(x, this.height(x, y) + 0.025, y); this.blob.setMatrixAt(bn++, this._m); } }; const far2 = (this.far + 2) ** 2;
-    for (let e of ents) {
-      const nd = e.k < 40 ? Math.hypot(e.x - me.x, e.y - me.y) : 9; const md = sea ? e.k < 20 ? 1.75 : 1.3 : 1; if (nd < md && f < 0.3) { const qx = nd > 0.05 ? (e.x - me.x) / nd : Math.cos(this.yaw), qy = nd > 0.05 ? (e.y - me.y) / nd : Math.sin(this.yaw); e = { ...e, x: me.x + qx * md, y: me.y + qy * md }; } // nunca dentro dos olhos
-      if ((e.x - me.x) ** 2 + (e.y - me.y) ** 2 > far2) continue; const y = this.height(e.x, e.y); B.sky = this.skyAt(e.x, e.y); B.tint = null; B.addGlow = 0;
+    B.begin(); let bn = 0; let bh = null; const blob = (x, y, r) => { if (bn < 400 && !sea) { this._m.makeScale(r, 1, r).setPosition(x, (bh ?? this.height(x, y)) + 0.025, y); this.blob.setMatrixAt(bn++, this._m); } }; const far2 = (this.far + 2) ** 2;
+    for (let e of ents) { bh = e.lo ? this.hAt(e) : null;
+      const nd = e.k < 40 && e.k !== 33 ? Math.hypot(e.x - me.x, e.y - me.y) : 9; const md = sea ? e.k < 20 ? 1.75 : 1.3 : 1; if (nd < md && f < 0.3) { const qx = nd > 0.05 ? (e.x - me.x) / nd : Math.cos(this.yaw), qy = nd > 0.05 ? (e.y - me.y) / nd : Math.sin(this.yaw); e = { ...e, x: me.x + qx * md, y: me.y + qy * md }; } // nunca dentro dos olhos
+      if ((e.x - me.x) ** 2 + (e.y - me.y) ** 2 > far2) continue; const y = this.hAt(e); B.sky = e.lo ? this.skyAt(e.x, e.y0) : this.skyAt(e.x, e.y); B.tint = null; B.addGlow = 0;
       if (e.k >= 40) { if (e.k === PROJ.acido) { const q = 1.1 + Math.sin(t * 20 + e.id) * 0.03; B.free(e.x, y + q, e.y, 0.22, 0.22, 0.22, 0xa8f040, 0.9, t * 8).free(e.x - 0.1, y + q + 0.06, e.y, 0.12, 0.12, 0.12, 0xd8ff80, 0.9, t * 5); } else if (e.k === PROJ.molotov) B.free(e.x, y + 1.3, e.y, 0.1, 0.24, 0.1, 0x4a8a3a, 0.1, t * 12).free(e.x, y + 1.48, e.y, 0.09, 0.12, 0.09, 0xffa030, 2); else if (e.k === PROJ.flecha) B.free(e.x, y + 1.2, e.y, 0.5, 0.04, 0.04, 0xa88050, 0, -e.a); continue; }
+      if (e.k === 33) { const my = G.pred.car?.id === e.id, x = my ? me.x : e.x, z = my ? me.y : e.y, s2 = this.state(e.id, x, z); s2.a = my ? scene.carA ?? e.a : s2.a == null ? e.a : s2.a + wrap(e.a - s2.a) * (1 - Math.exp(-dt * 14)); const A = s2.a, ca = Math.cos(A), sa = Math.sin(A), ds = Math.hypot(x - (s2.px ?? x), z - (s2.pz ?? z)) < 2 ? (x - (s2.px ?? x)) * ca + (z - (s2.pz ?? z)) * sa : 0, da = wrap(A - (s2.pa ?? A)); s2.px = x; s2.pz = z; s2.pa = A; s2.sp = (s2.sp || 0) + ds / 0.29;
+        const v = ds / Math.max(dt, 0.001), to = my && !G.pred.car.s ? scene.steer || 0 : Math.abs(v) > 0.5 ? clamp(da / Math.max(dt, 0.001) / v * 2.4, -1, 1) : 0; s2.st = lerp(s2.st || 0, to, 1 - Math.exp(-dt * 9)); s2.v2 = lerp(s2.v2 ?? v, v, 1 - Math.exp(-dt * 4)); const hf = this.height(x + ca, z + sa), hb = this.height(x - ca, z - sa), hl = this.height(x + sa * 0.7, z - ca * 0.7), hr = this.height(x - sa * 0.7, z + ca * 0.7), yy = (hf + hb) / 2, pt = Math.atan2(hb - hf, 2), rl = Math.atan2(hl - hr, 1.4);
+        s2.y = s2.y == null ? yy : lerp(s2.y, yy, 1 - Math.exp(-dt * 18)); s2.pt = lerp(s2.pt || 0, pt, 1 - Math.exp(-dt * 12)); s2.rl = lerp(s2.rl || 0, rl, 1 - Math.exp(-dt * 12)); B.sky = this.skyAt(x, z); B.base(x, s2.y, z, A, 1, s2.pt, s2.rl); const who = []; for (const p of G.players) if (p.cr?.[0] === e.id && !(p.f & 2)) who[p.cr[1]] = p.c;
+        car(B, { c: e.id % 4, in: my && f < 0.3, me: G.pred.car?.s, on: e.f & 8, who, hp: my ? G.pred.car.h / 300 : e.hp / 255, spin: s2.sp, steer: s2.st, dark: dark > 0.35, brake: my && G.pred.car.v > 0.5 && (scene.brake || false) }, t); blob(x, z, 2.4); if (my) this.myCar = s2; continue; }
       const st = this.state(e.id, e.x, e.y); this.step(st, e.x, e.y, dt, e.k === ZT.rei.id ? 2.4 : 4.4); st.k = e.k; st.a = st.a == null ? e.a : st.a + wrap(e.a - st.a) * (1 - Math.exp(-dt * 14)); let wet = WATER.has(G.world.getT(Math.floor(e.x), Math.floor(e.y))) ? -0.2 : 0;
       if (sea) { // a altura a que cada bicho nada é só visual: perto de alguém, vem à altura dele
         const d = Math.hypot(e.x - me.x, e.y - me.y), fish = e.k > 22, own = fish ? 0.7 + hash2(e.id, 3, 9) * 2.6 + Math.sin(t * 0.5 + e.id) * 0.5 : 0.25 + hash2(e.id, 3, 9) * 0.8, tgt = (e.k === 23 || e.k === 24) ? own : lerp((me.z || 0) + (fish ? 0.7 : -0.35), own, smooth(2.5, 9, d));
         let lo = fish ? 0.35 : 0.02; const o2 = G.world.getO(Math.floor(e.x), Math.floor(e.y)); if (o2 && OBJECTS[o2].solid) lo += 1.3; st.hb = st.hb == null ? Math.max(lo, tgt) : lerp(st.hb, Math.max(lo, tgt), 1 - Math.exp(-dt * 2.5)); wet = st.hb;
       }
       if (e.f & 1) { B.tint = [1, 0.9, 0.85, 0.65]; B.addGlow = 0.35; } else if (e.f & 16) { B.tint = [1, 0.3, 0.05, 0.35]; B.addGlow = 0.3; } else if (e.f & 4) { B.tint = [0.1, 0.8, 0.1, 0.28]; B.addGlow = 0.08; } else if (e.f & 32 && e.k < 20) { B.tint = [0.9, 0.05, 0.1, 0.35]; B.addGlow = 0.12; }
-      if (e.k < 20) { const ty = ZT_BY_ID[e.k], sc = (ZLOOK[ty]?.s || 1) * (e.f & 8 ? 1 + 0.07 * Math.sin(t * 25) : 1); B.base(e.x, y + wet, e.y, st.a, sc, sea ? 0.45 : 0); zombie(B, ty, st.w, st.mv, Math.hypot(e.x - me.x, e.y - me.y) < 1.6, t + e.id); blob(e.x, e.y, sc * 0.95); } else { const ty = ANIMAL_BY_ID[e.k]; const bs = e.f & 64 ? 0.55 : 1; B.base(e.x, y + wet, e.y, st.a, bs); animal(B, ty, st.w * 1.4, st.mv); if (e.f & 128) { const [cy, cz, cw] = { galinha: [0.4, 0.13, 0.13], ovelha: [0.7, 0.34, 0.3], vaca: [1.02, 0.66, 0.4] }[ty] || [0.5, 0.3, 0.3]; B.joint(0, cy, cz, 0.5).box(0, 0, 0, cw, 0.05, cw, 0x2f7ab8); } blob(e.x, e.y, (ty === 'coelho' || ty === 'galinha' ? 0.4 : 0.95) * bs); }
+      if (e.k < 20) { const ty = ZT_BY_ID[e.k], sc = (ZLOOK[ty]?.s || 1) * (e.f & 8 ? 1 + 0.07 * Math.sin(t * 25) : 1); B.base(e.x, y + wet, e.y, st.a, sc, sea ? 0.45 : 0); zombie(B, ty, st.w, st.mv, Math.hypot(e.x - me.x, e.y - me.y) < 1.6, t + e.id); blob(e.x, e.y, sc * 0.95); } else if (e.k > 30) { const n = G.npcs.get(e.id), down = e.f & 64;
+        if (e.k === 31) { B.base(e.x, y + wet + (down ? 0.14 : 0), e.y, st.a, 1, 0, down ? 1.45 : 0); dog(B, st.w * 1.3, down ? 0 : st.mv, t + e.id, { tame: e.f & 128, atk: e.f & 8, down }); blob(e.x, e.y, 0.6); }
+        else { B.base(e.x, y + wet + (down ? 0.16 : 0), e.y, st.a, 1, down ? -1.5 : 0); folk(B, e, n, down ? { w: 0, mv: 0 } : st, t + e.id); blob(e.x, e.y, 0.9); } } else { const ty = ANIMAL_BY_ID[e.k]; const bs = e.f & 64 ? 0.55 : 1; B.base(e.x, y + wet, e.y, st.a, bs); animal(B, ty, st.w * 1.4, st.mv); if (e.f & 128) { const [cy, cz, cw] = { galinha: [0.4, 0.13, 0.13], ovelha: [0.7, 0.34, 0.3], vaca: [1.02, 0.66, 0.4] }[ty] || [0.5, 0.3, 0.3]; B.joint(0, cy, cz, 0.5).box(0, 0, 0, cw, 0.05, cw, 0x2f7ab8); } blob(e.x, e.y, (ty === 'coelho' || ty === 'galinha' ? 0.4 : 0.95) * bs); }
     }
     B.addGlow = 0; B.tint = null;
     // mortos a cair
-    for (const c of this.corpses) { c.t += dt; const q = Math.min(1, c.t / 0.45), y = this.height(c.x, c.y) - Math.max(0, c.t - 5) * 0.25; B.sky = this.skyAt(c.x, c.y); B.base(c.x, y + 0.12 * q, c.y, c.a, c.k < 20 ? ZLOOK[ZT_BY_ID[c.k]]?.s || 1 : 1, c.k < 20 ? -q * q * 1.5 : 0, c.k < 20 ? 0 : q * 1.5); if (c.k < 20) zombie(B, ZT_BY_ID[c.k], 0.6, 0, false, 0); else animal(B, ANIMAL_BY_ID[c.k], 0, 0); } this.corpses = this.corpses.filter(c => c.t < 7);
+    bh = null; for (const c of this.corpses) { if (Math.abs(c.y - me.y) > 200) { c.t = 9; continue; } c.t += dt; const q = Math.min(1, c.t / 0.45), y = (c.h ?? this.height(c.x, c.y)) - Math.max(0, c.t - 5) * 0.25; B.sky = this.skyAt(c.x, c.y); B.base(c.x, y + 0.12 * q, c.y, c.a, c.k < 20 ? ZLOOK[ZT_BY_ID[c.k]]?.s || 1 : 1, c.k < 20 ? -q * q * 1.5 : 0, c.k < 20 ? 0 : q * 1.5); if (c.k < 20) zombie(B, ZT_BY_ID[c.k], 0.6, 0, false, 0); else animal(B, ANIMAL_BY_ID[c.k], 0, 0); } this.corpses = this.corpses.filter(c => c.t < 7);
     // jogadores
     const seenH = new Set(), b3 = B;
     for (const p of G.players) {
-      const mineP = p.id === G.myId; if (mineP && f < 0.22 || p.f & 2) continue; const q = mineP ? { x: me.x, y: me.y, z: me.z, a: G.aim } : plPos.get(p.id) || p; if ((q.x - me.x) ** 2 + (q.y - me.y) ** 2 > far2 || layerOf(q.y) !== under) continue;
-      const st = this.state('p' + p.id, q.x, q.y); this.step(st, q.x, q.y, dt); const o = scene.plObjs.get(p.id), deep = !sea && !(q.z > 0) && G.world.getT(Math.floor(q.x), Math.floor(q.y)) === T.AGUA_FUNDA, gear = p.dv | 0, y = deep ? -1.45 + Math.sin(t * 1.7 + p.id) * 0.05 : this.height(q.x, q.y) + (q.z || 0), it = p.it && G.items[p.it], flat = p.f & 5, sw = o?.swing > 0 ? Math.sin(clamp(1 - o.swing / 0.14, 0, 1) * Math.PI) : 0; B.sky = this.skyAt(q.x, q.y); if (p.f & 32) { B.tint = [1, 0.6, 0.3, 0.25]; } else B.tint = null;
-      B.base(q.x, y + (flat ? 0.16 : p.f & 8 ? 0.1 : 0), q.y, q.a, 1, flat ? -1.5 : p.f & 8 ? 0.9 : sea ? 0.25 + st.mv * 0.75 : 0); human(B, p.c, st.w, { move: flat ? 0 : 0.3 + st.mv * 0.7 > 0.32 ? st.mv : 0, hold: !!it && !flat, two: it?.kind === 'ranged', sw }); if (gear & 1) b3.joint(0, 1.43, 0).box(0, 0.18, 0.15, 0.25, 0.13, 0.06, 0x60c0d8, 0.15).box(0, 0.18, 0, 0.29, 0.05, 0.3, 0x20262a); if (gear & 2) b3.joint(0, 0.8, 0, 0.04).box(-0.09, 0.3, -0.3, 0.15, 0.56, 0.15, 0xe0b040).box(0.09, 0.3, -0.3, 0.15, 0.56, 0.15, 0xe0b040); blob(q.x, q.y, 0.9); B.tint = null;
+      const mineP = p.id === G.myId; if (p.cr || mineP && f < 0.22 || p.f & 2) continue; const q = mineP ? { x: me.x, y: me.y, z: me.z, a: G.aim } : plPos.get(p.id) || p; if ((q.x - me.x) ** 2 + (q.y - me.y) ** 2 > far2 || layerOf(q.y) !== lay) continue;
+      const st = this.state('p' + p.id, q.x, q.y); this.step(st, q.x, q.y, dt); const o = scene.plObjs.get(p.id), deep = !sea && !(q.z > 0) && G.world.getT(Math.floor(q.x), Math.floor(q.y)) === T.AGUA_FUNDA, gear = p.dv | 0, y = deep ? -1.45 + Math.sin(t * 1.7 + p.id) * 0.05 : this.hAt(q) + (q.z || 0), it = p.it && G.items[p.it], flat = p.f & 5, sw = o?.swing > 0 ? Math.sin(clamp(1 - o.swing / 0.14, 0, 1) * Math.PI) : 0; B.sky = this.skyAt(q.x, q.y); if (p.f & 32) { B.tint = [1, 0.6, 0.3, 0.25]; } else B.tint = null;
+      B.base(q.x, y + (flat ? 0.16 : p.f & 8 ? 0.1 : 0), q.y, q.a, 1, flat ? -1.5 : p.f & 8 ? 0.9 : sea ? 0.25 + st.mv * 0.75 : 0); human(B, p.c, st.w, { move: flat ? 0 : 0.3 + st.mv * 0.7 > 0.32 ? st.mv : 0, hold: !!it && !flat, two: it?.kind === 'ranged', sw }); if (gear & 1) b3.joint(0, 1.43, 0).box(0, 0.18, 0.15, 0.25, 0.13, 0.06, 0x60c0d8, 0.15).box(0, 0.18, 0, 0.29, 0.05, 0.3, 0x20262a); if (gear & 2) b3.joint(0, 0.8, 0, 0.04).box(-0.09, 0.3, -0.3, 0.15, 0.56, 0.15, 0xe0b040).box(0.09, 0.3, -0.3, 0.15, 0.56, 0.15, 0xe0b040); bh = q.lo ? this.hAt(q) : null; blob(q.x, q.y, 0.9); B.tint = null;
       if (it && !flat) { let m = this.held.get(p.id); if (!m) { m = new THREE.Mesh(this.geo(p.it), this.mItem); m.castShadow = true; this.scene.add(m); this.held.set(p.id, m); } m.geometry = this.geo(p.it); const ca = Math.cos(q.a), sa = Math.sin(q.a), fw = 0.62 - sw * 0.1, sd = it.kind === 'ranged' ? 0.12 : 0.29; m.position.set(q.x + ca * fw - sa * sd, y + 1.18 - sw * 0.3, q.y + sa * fw + ca * sd); m.rotation.set(0, Math.PI - q.a + Math.PI, 0, 'YXZ'); if (it.kind === 'melee') { m.rotation.z = -0.1 - sw * 1.4; } if (sea) m.rotation.x = 0; m.scale.setScalar(it.kind === 'place' ? 0.35 : 0.62); if (it.kind === 'rod') m.rotation.z = p.fb ? 0.25 : 0.7; m.visible = true; seenH.add(p.id); }
     }
     for (const [id, m] of this.held) if (!seenH.has(id)) { if (!G.players.some(p => p.id === id)) { this.scene.remove(m); this.held.delete(id); } else m.visible = false; }
@@ -501,28 +559,28 @@ export class View3D {
       for (let i = 0; i < 70; i++) { const gx = Math.floor(me.x / 14), gz = Math.floor(me.y / 14), X = (hash2(i, 1, 77) * 14 - me.x % 14 + 21) % 14 - 7 + me.x, Z = (hash2(i, 2, 77) * 14 - me.y % 14 + 21) % 14 - 7 + me.y; B.free(X, 0.3 + (hash2(i, 3, 77) * 6 + t * 0.05) % 6, Z, 0.018, 0.018, 0.018, 0xbfe0d8, 0.12); } }
     this.sky3d(dt, t, me, under, B);
     // itens no chão
-    let dn = 0; for (const d of G.drops) { if ((d.x - me.x) ** 2 + (d.y - me.y) ** 2 > 900 || layerOf(d.y) !== under) continue; let m = this.drops[dn]; if (!m) { m = new THREE.Mesh(this.geo('backpack'), this.mItem); m.castShadow = true; this.scene.add(m); this.drops.push(m); } m.geometry = this.geo(d.bp ? 'backpack' : d.it); m.visible = true; m.scale.setScalar(d.bp ? 0.6 : 0.36); m.position.set(d.x, this.height(d.x, d.y) + 0.32 + Math.sin(t * 2.4 + d.x * 3) * 0.05, d.y); m.rotation.set(0, t * 1.1 + d.x * 5, 0); dn++; } for (; dn < this.drops.length; dn++) this.drops[dn].visible = false;
+    let dn = 0; for (const d of G.drops) { if ((d.x - me.x) ** 2 + (d.y - me.y) ** 2 > 900 || layerOf(d.y) !== lay) continue; let m = this.drops[dn]; if (!m) { m = new THREE.Mesh(this.geo('backpack'), this.mItem); m.castShadow = true; this.scene.add(m); this.drops.push(m); } m.geometry = this.geo(d.bp ? 'backpack' : d.it); m.visible = true; m.scale.setScalar(d.bp ? 0.6 : 0.36); m.position.set(d.x, this.height(d.x, d.y) + 0.32 + Math.sin(t * 2.4 + d.x * 3) * 0.05, d.y); m.rotation.set(0, t * 1.1 + d.x * 5, 0); dn++; } for (; dn < this.drops.length; dn++) this.drops[dn].visible = false;
     // partículas, sangue, rachas, riscos de tiro
     B.sky = this.skyAt(me.x, me.y);
-    for (const p of scene.particles) { if (p.h == null) { p.h = 0.5 + Math.random() * 0.8; p.vh = p.vy < -1 && p.vx === 0 ? 1.6 : Math.random() * 3.2; if (p.vh === 1.6 && p.vx === 0) { p.h = 0.15 + Math.random() * 0.5; p.rise = 1; } p.hot = (p.c >> 16) > 0xe0 && (p.c & 255) < 0x60; } p.h += p.vh * dt; if (!p.rise) { p.vh -= 9 * dt; if (p.h < 0.03) { p.h = 0.03; p.vh = 0; p.vx *= 0.5; p.vy *= 0.5; } } const q = p.s * 0.022 * (0.4 + 0.6 * p.life / p.max); B.free(p.x, this.height(p.x, p.y) + p.h, p.y, q, q, q, p.c, p.hot ? 1.6 : 0.04, p.x * 9); }
+    for (const p of scene.particles) { if (p.h == null) { p.h = 0.5 + Math.random() * 0.8; p.vh = p.vy < -1 && p.vx === 0 ? 1.6 : Math.random() * 3.2; if (p.vh === 1.6 && p.vx === 0) { p.h = 0.15 + Math.random() * 0.5; p.rise = 1; } p.hot = (p.c >> 16) > 0xe0 && (p.c & 255) < 0x60; } p.h += p.vh * dt; if (!p.rise) { p.vh -= 9 * dt; if (p.h < 0.03) { p.h = 0.03; p.vh = 0; p.vx *= 0.5; p.vy *= 0.5; } } const q = p.s * 0.022 * (0.4 + 0.6 * p.life / p.max); B.free(p.x, (p.lo || 0) * FLOOR_H + this.height(p.x, p.y) + p.h, p.y, q, q, q, p.c, p.hot ? 1.6 : 0.04, p.x * 9); }
     for (const d of scene.decals) { const q = d.r / 15, y = this.height(d.x, d.y); if (Math.abs(d.x - me.x) < 30 && Math.abs(d.y - me.y) < 30) B.free(d.x, y + 0.004 + (d.r % 1) * 0.004, d.y, q, 0.014, q, d.c, 0, d.r).free(d.x + q * 0.5, y + 0.004, d.y + q * 0.25, q * 0.6, 0.012, q * 0.6, d.c, 0, d.r * 2); }
     for (const [x, y, q, o] of this.cracks) { const n = q < 0.3 ? 5 : q < 0.6 ? 3 : 2, h = this.height(x + 0.5, y + 0.5), full = BLOCKS[o] || DOORS.has(o); if (!full) continue; for (let d = 0; d < 4; d++) { const [dx, dy] = DIRS[d]; if (this.full(x + dx, y + dy)) continue; for (let i = 0; i < n; i++) { const u = (hash2(x + i, y, d + 110) - 0.5) * 0.7, v = 0.3 + hash2(x, y + i, d + 115) * 1.8, L = 0.18 + hash2(i, x, y) * 0.3; B.free(x + 0.5 + dx * 0.535 - dy * u, h + v, y + 0.5 + dy * 0.535 + dx * u, dx ? 0.012 : 0.05, L, dy ? 0.012 : 0.05, 0x120c08).free(x + 0.5 + dx * 0.535 - dy * (u + 0.07), h + v + L * 0.5, y + 0.5 + dy * 0.535 + dx * (u + 0.07), dx ? 0.012 : 0.16, 0.05, dy ? 0.012 : 0.16, 0x120c08); } } }
     for (const r of scene.tracers) { const my = r.own, x1 = r.x1, y1 = r.y1, L = Math.hypot(r.x2 - x1, r.y2 - y1), a2 = Math.atan2(r.y2 - y1, r.x2 - x1), h = this.height(x1, y1) + (sea ? (me.z || 0) + 0.75 : 1.3), off = my ? 0.14 : 0; B.free((x1 + r.x2) / 2 - Math.sin(a2) * off, h, (y1 + r.y2) / 2 + Math.cos(a2) * off, L, r.c === 0xc0a070 ? 0.03 : 0.018, 0.02, r.c, r.c === 0xc0a070 ? 0.1 : 2, -a2); }
-    for (const p of G.pings) if (layerOf(p.y) === under) { const y = this.height(p.x, p.y), b2 = Math.sin(t * 6) * 0.1; B.free(p.x, y + 2.2 + b2, p.y, 0.3, 0.3, 0.3, 0xffe040, 1.2, t * 3).free(p.x, y + 1, p.y, 0.05, 2, 0.05, 0xffe040, 0.8); }
+    for (const p of G.pings) if (layerOf(p.y) === lay) { const y = this.height(p.x, p.y), b2 = Math.sin(t * 6) * 0.1; B.free(p.x, y + 2.2 + b2, p.y, 0.3, 0.3, 0.3, 0xffe040, 1.2, t * 3).free(p.x, y + 1, p.y, 0.05, 2, 0.05, 0xffe040, 0.8); }
     B.end();
     // halos
     const hp = this.halo.geometry.attributes.position, hc = this.halo.geometry.attributes.color; let hn = 0; for (const l of this.lights) { if (hn >= 120) break; if (l.o === O.MERCADOR) continue; const o = l.o, h = o === O.TOCHA ? 1.28 : o === O.FOGUEIRA ? 0.4 : o === O.HOLOFOTE ? 2.15 : o === O.PURIFICADOR || o === O.CORACAO ? 1.5 : o === O.COGUMELO ? 0.3 : o === O.ESCADA ? 2.6 : o === O.MERCADOR ? 1.8 : o === O.LUZ_ACESA || o >= O.PILAR_PEIXE && o <= O.PILAR_ANCORA_ON ? 1 : 0.5; hp.setXYZ(hn, l.x, this.height(l.x, l.y) + h, l.y); const c = col3(l.c || 0xffa040), k = 0.28 + 0.5 * dark + (l.flick ? Math.sin(now / 80 + l.x * 7) * 0.06 : 0); hc.setXYZ(hn, c[0] * k, c[1] * k, c[2] * k); hn++; } this.halo.geometry.setDrawRange(0, hn); hp.needsUpdate = hc.needsUpdate = true;
     // alvo e construção
-    const held = G.held(), hd = held && G.items[held.id], placing = hd?.kind === 'place' && f < 0.06 && !dead; this.sel.visible = false; this.ghost.visible = false; const H = this.hit;
+    const held = G.held(), hd = held && G.items[held.id], placing = hd?.kind === 'place' && f < 0.06 && !dead && !G.pred.car; this.sel.visible = false; this.ghost.visible = false; const H = this.hit;
     if (placing) { const c = this.placeTile(); if (this.ghostO !== hd.obj) { this.ghostO = hd.obj; this.ghost.geometry.dispose(); this.ghost.geometry = this.ghostGeo(hd.obj); } const ok = scene.canPlace(c, hd.obj); this.ghost.visible = !(H?.o && OBJECTS[H.o].interact); this.ghost.position.set(c.x + 0.5, this.height(c.x + 0.5, c.y + 0.5), c.y + 0.5); this.ghost.rotation.y = DOORS.has(hd.obj) && (this.wallish(c.x, c.y - 1) || this.wallish(c.x, c.y + 1)) ? Math.PI / 2 : 0; this.ghostM.emissive.set(ok ? 0x1e6a24 : 0x8a1810); this.sel.material.color.set(ok ? 0x80ff80 : 0xff5040); this.sel.visible = true; this.sel.scale.set(1.01, 0.04, 1.01); this.sel.position.set(c.x + 0.5, this.ghost.position.y + 0.03, c.y + 0.5); }
     else if (H && H.o && f < 0.06 && Math.hypot(H.x - me.x, H.y - me.y) <= 2.4) { const h = this.full(H.tx, H.ty) ? WALL_H : AIM[H.o][0]; this.sel.visible = true; this.sel.material.color.set(G.build && OBJECTS[H.o].built ? 0xffc040 : 0xffffff); this.sel.material.opacity = 0.45; const r = Math.min(1.02, AIM[H.o][1] * 2 + 0.16); this.sel.scale.set(r, h + 0.04, r); this.sel.position.set(H.x, this.height(H.x, H.y) + h / 2, H.y); }
     if (this.frame % 120 === 0) for (const [id, st] of this.anim) if (st.seen < this.frame - 100) this.anim.delete(id);
     // desenhar
     const r = this.r; r.info.reset(); if (this.shadowQ && this.sun.intensity > 0.3 && (this.shadowQ > 1 || this.frame % 2 === 0 || this.frame < 5)) r.shadowMap.needsUpdate = true; else if (this.shadowQ && this.frame % 20 === 0) r.shadowMap.needsUpdate = true; this.sun.castShadow = this.shadowQ > 0 && this.sun.intensity > 0.3;
     r.clear(); r.render(this.scene, cam);
-    if (f < 0.05 && !dead && !lying) { this.viewmodel(dt, t, a, dark, mine, hd, held); r.clearDepth(); r.render(this.vs, this.vc); }
+    if (f < 0.05 && !dead && !lying && !(G.pred.car && (!G.pred.car.s || hd?.kind !== 'ranged'))) { this.viewmodel(dt, t, a, dark, mine, hd, held); r.clearDepth(); r.render(this.vs, this.vc); }
   }
-  ghostGeo(o) { let m = MOLDS[o]?.[0]; if (!m) { const k = new Mold(); k.box(0, 0, 0, 1, WALL_H, 1, BLOCKS[o]?.c ?? 0xaaaaaa); m = k.done(); } const n = m.length / STRIDE, p = new Float32Array(n * 3), q = new Float32Array(n * 3), c = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { p[i * 3 + k] = m[i * STRIDE + k]; q[i * 3 + k] = m[i * STRIDE + 3 + k]; c[i * 3 + k] = m[i * STRIDE + 6 + k]; } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(q, 3)); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; }
+  ghostGeo(o) { let m = MOLDS[o]?.[0]; if (!m) { const k = new Mold(); if (o == null) k.box(0, -0.06, 0, 1, 0.08, 1, 0x9a7044); else k.box(0, 0, 0, 1, WALL_H, 1, BLOCKS[o]?.c ?? 0xaaaaaa); m = k.done(); } const n = m.length / STRIDE, p = new Float32Array(n * 3), q = new Float32Array(n * 3), c = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { p[i * 3 + k] = m[i * STRIDE + k]; q[i * 3 + k] = m[i * STRIDE + 3 + k]; c[i * 3 + k] = m[i * STRIDE + 6 + k]; } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(q, 3)); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; }
   // mãos e item na primeira pessoa
   viewmodel(dt, t, a, dark, mine, it, held) {
     const H = this.hands, c = mine?.c || 0, s = this.G.meState; if (this.armC !== c) { this.armC = c; for (const g of this.arms) { g.clear(); const add = (y, w, h, d, col) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lambert({ color: col })); m.position.y = y; g.add(m); }; add(0, 0.1, 0.13, 0.1, SKIN[c]); add(-0.14, 0.095, 0.16, 0.095, SKIN[c]); add(-0.42, 0.13, 0.42, 0.13, PLAYER_COLORS[c]); } }
@@ -536,6 +594,6 @@ export class View3D {
     const me = this.G.me, sky = this.skyAt(me.x, me.y), b = Math.max((1 - dark) * (0.35 + 0.65 * sky), this.brightAt(me.x, me.y) * 0.9, dark * 0.2); this.vh.intensity = (0.35 + b * 1.7) * this.bright; this.vd.intensity = b * 1.9 * this.bright; this.vh.color.copy(this.hemi.color).lerp(cssLin(0xffffff), 0.5);
   }
   // chamadas pelos efeitos da cena
-  died(x, y) { let best = null, bd = 1.2; for (const [id, st] of this.anim) if (st.k && !st.dead) { const d = Math.hypot(st.x - x, st.y - y); if (d < bd) { bd = d; best = st; } } if (best) { best.dead = true; if (best.k !== ZT.explosivo.id) this.corpses.push({ k: best.k, x, y, a: best.a || 0, t: 0 }); if (this.corpses.length > 30) this.corpses.shift(); } }
+  died(x, y, lo) { let best = null, bd = 1.2; for (const [id, st] of this.anim) if (st.k && !st.dead) { const d = Math.hypot(st.x - x, st.y - y); if (d < bd) { bd = d; best = st; } } if (best) { best.dead = true; if (best.k !== ZT.explosivo.id) this.corpses.push({ k: best.k, x, y, a: best.a || 0, t: 0, h: lo ? this.height(x, y - lo.s) + lo.n * FLOOR_H : undefined }); if (this.corpses.length > 30) this.corpses.shift(); } }
   sees(x, y) { const me = this.G.me; return lineOfSight(this.G.world, me.x, me.y, x, y); }
 }

@@ -61,6 +61,14 @@ const SOUNDS = {
   dig: (v, p) => { noise(0.16, 0.3 * v, 700, 0.8, p, 'lowpass'); noise(0.1, 0.12 * v, 2200, 1, p, 'bandpass', 0.05); },
   plant: (v, p) => noise(0.12, 0.2 * v, 900, 0.8, p, 'lowpass'),
   water: (v, p) => { noise(0.6, 0.14 * v, 2600, 0.9, p, 'bandpass'); for (let i = 0; i < 4; i++) tone('sine', 700 + Math.random() * 500, 1100, 0.06, 0.03 * v, p, i * 0.1); },
+  cardoor: (v, p) => { noise(0.07, 0.3 * v, 500, 0.8, p, 'lowpass'); tone('sine', 120, 60, 0.12, 0.22 * v, p); },
+  carstart: (v, p) => { for (let i = 0; i < 5; i++) tone('sawtooth', 62, 48, 0.1, 0.09 * v, p, 0.1 + i * 0.13); tone('sawtooth', 50, 96, 0.5, 0.12 * v, p, 0.78); noise(0.5, 0.1 * v, 300, 0.8, p, 'lowpass', 0.78); },
+  crash: (v, p) => { noise(0.45, 0.55 * v, 900, 0.6, p, 'lowpass'); noise(0.3, 0.2 * v, 3800, 1.5, p, 'bandpass', 0.03); tone('sine', 95, 38, 0.3, 0.35 * v, p); for (let i = 0; i < 4; i++) tone('triangle', 1400 + Math.random() * 1600, 700, 0.07, 0.04 * v, p, 0.08 + i * 0.06); },
+  runover: (v, p) => { noise(0.16, 0.5 * v, 380, 0.8, p, 'lowpass'); tone('sine', 85, 42, 0.18, 0.35 * v, p); },
+  horn: (v, p) => { for (const f of [370, 466]) tone('sawtooth', f, f * 0.995, 0.5, 0.11 * v, p); },
+  bark: (v, p) => { for (const d of [0, 0.2]) { tone('sawtooth', 420, 170, 0.1, 0.16 * v, p, d); noise(0.08, 0.16 * v, 900, 1.2, p, 'bandpass', d); } },
+  growl: (v, p) => { for (let i = 0; i < 7; i++) tone('sawtooth', 84 + Math.random() * 16, 70, 0.09, 0.07 * v, p, i * 0.08); noise(0.6, 0.06 * v, 260, 2, p, 'bandpass'); },
+  whine: (v, p) => { tone('sine', 900, 620, 0.35, 0.09 * v, p); tone('sine', 820, 520, 0.45, 0.08 * v, p, 0.42); },
   cluck: (v, p) => { for (const d of [0, 0.12, 0.26]) tone('square', 620, d > 0.2 ? 900 : 480, d > 0.2 ? 0.16 : 0.06, 0.035 * v, p, d); },
   heart: (v, p) => { tone('sine', 660, 880, 0.14, 0.08 * v, p); tone('sine', 880, 1100, 0.18, 0.07 * v, p, 0.12); },
   splash: (v, p) => { noise(0.5, 0.3 * v, 1400, 0.8, p, 'bandpass'); noise(0.9, 0.16 * v, 500, 0.7, p, 'lowpass', 0.08); for (let i = 0; i < 5; i++) tone('sine', 400 + Math.random() * 500, 900, 0.07, 0.04 * v, p, 0.2 + i * 0.07); },
@@ -135,6 +143,12 @@ const MOODS = {
 };
 let rainG = null, rainF = null;
 export function setRain(v, inside) { if (!rainG) return; rainG.gain.setTargetAtTime(v * (inside ? 0.05 : 0.085), ctx.currentTime, 1.2); rainF.frequency.setTargetAtTime(inside ? 900 : 5200, ctx.currentTime, 0.3); }
+// motor do carro mais perto: rot 0..1, vol 0..1
+let eng = null;
+export function setEngine(vol, rot, pan = 0) {
+  if (!ctx) return; const t = ctx.currentTime; if (!eng) { if (!vol) return; const a = ctx.createOscillator(), b = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner(); a.type = 'sawtooth'; b.type = 'square'; f.type = 'lowpass'; f.Q.value = 1.5; g.gain.value = 0; a.connect(f); b.connect(f); f.connect(g).connect(p).connect(sfx); a.start(); b.start(); eng = { a, b, f, g, p }; }
+  const gear = rot < 0.33 ? rot * 3 : rot < 0.66 ? 0.35 + (rot - 0.33) * 2 : 0.5 + (rot - 0.66) * 1.5, hz = 38 + gear * 62; eng.a.frequency.setTargetAtTime(hz, t, 0.06); eng.b.frequency.setTargetAtTime(hz * 0.502, t, 0.06); eng.f.frequency.setTargetAtTime(240 + rot * 900, t, 0.08); eng.g.gain.setTargetAtTime(vol * (0.05 + rot * 0.05), t, 0.08); eng.p.pan.setTargetAtTime(pan, t, 0.08);
+}
 let mood = 'menu', wind = null, nextBar = 0, bar = 0, nextPulse = 0;
 export function setMood(m) {
   if (m === mood || !MOODS[m]) return; mood = m;

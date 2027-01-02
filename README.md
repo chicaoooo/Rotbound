@@ -1,4 +1,4 @@
-# Rotbound — Preso à Podridão (v0.6)
+# Rotbound — Preso à Podridão (v0.8)
 
 Sobrevivência cooperativa em 3D, na primeira pessoa, com zombies, construção e crafting, para 1 a 4 jogadores em LAN ou pela internet.
 Feito em JavaScript com **three.js** (3D), **Phaser 3** (vista de cima) e **Electron** (app de PC + rede local), como pede o documento de design.
@@ -64,6 +64,21 @@ As teclas mudam-se em **Configurações → Teclas**.
 - **Acontecimentos**: de dia, de vez em quando, um avião larga uma caixa, passa um mercador, uma horda atravessa o mapa, um acampamento pede socorro ou cai um meteorito. A bússola e o mapa mostram onde.
 - **Horta**: cava a relva com a **enxada**, semeia, rega com o **regador** (enche-se na água) e colhe com **E**. Só cresce com a terra molhada. As sementes vêm dos cultivos abandonados, da erva alta e do mercador.
 - **Animais**: com trigo, cenouras ou ração na mão, as galinhas, ovelhas e vacas seguem-te. **E** alimenta: duas vezes domestica. Alimentadas dão ovos, lã e leite, e duas da mesma espécie têm crias. Fecha-as com vedações e uma cancela.
+- **Sobreviventes**: quando alguém grita por ajuda, limpa os zombies e fala com **E**. Até quatro juntam-se ao
+  grupo. **E** outra vez abre a ficha: seguir, guardar, recolher ou tratar da quinta. Precisam de comida, tua ou do
+  baú mais perto. Se caírem, leva-lhes uma ligadura.
+- **Cão**: dá carne três vezes a um cão vadio e é teu. Segue-te, morde, avisa de zombies e desenterra coisas.
+
+### Andares e carros
+- **Andares**: muitas casas, as bibliotecas e os hospitais têm um ou dois andares por cima. **E** na escada sobe e desce.
+  Das janelas dispara-se para a rua, e de um vão aberto **E** salta (dói). Os zombies também sobem as escadas.
+- **Construir em altura**: na bancada fazem-se a **escada**, o **soalho** (pousa-se no vazio, encostado a outro soalho)
+  e a **janela**.
+- **Carros**: nas oficinas e nos postos há carros avariados. Com 4 componentes e 1 combustível, **E** põe-nos a andar.
+  **E** entra e sai, **W/S** aceleram e travam, **A/D** viram, **Espaço** é o travão de mão e a tecla do grito a buzina.
+  Levam quatro pessoas, e os sobreviventes e o cão que te seguem vão à boleia.
+- **Tratar do carro**: por trás abre-se a **bagageira**. Com combustível na mão, **E** abastece; com sucata, repara.
+  Atropelar e bater estragam-no, e o barulho do motor atrai zombies.
 
 ### Do 3D ao mapa
 Afasta o zoom com **Ctrl + roda** ou **−**: a câmara sobe da primeira pessoa para a vista 2D, onde também se joga, e continuando a afastar chega ao mapa do mundo. Aproximar (**+**) faz o caminho inverso. **M** vai direto ao mapa e volta. Em Configurações → Jogo, a roda sozinha também pode fazer o zoom.
@@ -71,7 +86,7 @@ Afasta o zoom com **Ctrl + roda** ou **−**: a câmara sobe da primeira pessoa 
 ### Configurações
 No menu principal e na pausa: **Jogo** (sensibilidade, roda, balanço, tremor, bússola, minimapa, tamanho da interface), **Vídeo** (qualidade, sombras, erva, distância de visão, resolução, campo de visão, brilho, ecrã inteiro), **Som e voz** e **Teclas**. Se o jogo estiver lento, começa por Vídeo → Qualidade → Baixa.
 
-Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`, `/tp x y`, `/centro`, `/mina`, `/lago`, `/tempo chuva`, `/evento aviao`, `/quinta`, `/zombie tipo n`, `/xp n`, `/guardar`, `/ajuda`.
+Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`, `/tp x y`, `/centro`, `/mina`, `/lago`, `/tempo chuva`, `/evento aviao`, `/quinta`, `/cao`, `/sobrevivente`, `/carro`, `/zombie tipo n`, `/xp n`, `/guardar`, `/ajuda`.
 
 ## O que está feito (por secção do documento)
 
@@ -87,10 +102,15 @@ Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`,
 - **Meteorologia** — céu limpo, nublado, chuva, trovoada e nevoeiro, com efeito nas fogueiras, no barulho, na pesca, na horta e no que os zombies veem.
 - **Acontecimentos** — caixa aérea, mercador com trocas, horda de passagem, acampamento cercado e meteorito.
 - **Quintas** — quatro cultivos, rega, galinhas, ovelhas e vacas que se domesticam e se reproduzem, vedações e comida nova.
+- **Sobreviventes e cão** — companheiros com nome, tarefas, fome e caminho próprio (abrem e fecham portas), e um
+  cão que se ganha com carne (`server/people.js`).
+- **Andares** — mais duas camadas do mapa por cima da rua (`server/floors.js`). No Tiled, a 2.ª e a 3.ª camada de blocos
+  de um mapa são o 1.º e o 2.º andar.
+- **Carros** — condução igual no anfitrião e no cliente, com previsão (`shared/car.js`, `server/cars.js`).
 - **Trocas** — T junto de um companheiro abre a janela de troca: cada um põe até 8 itens e a troca só se faz quando os dois confirmam a mesma oferta.
 - **Livros e receitas** — quase todas as receitas das bancadas começam bloqueadas; os livros (Carpintaria, Metalurgia, Manual de Armas, Química) estão nas estantes de casas, quintas, cabanas, oficinas, bibliotecas, hospitais e bunkers. Cada livro ensina uma receita a todo o grupo. A bancada seguinte só se pode fazer depois de aprender todas as receitas da atual.
 - **Missões** — canto superior direito (J esconde): 25 missões principais em cadeia, do primeiro machado até purificar o Coração, e 2 missões diárias que mudam a cada amanhecer. São do grupo: recompensas para todos.
-- **Conquistas** — separador Conquistas (Tab): 55 conquistas do grupo em 5 categorias, com progresso e aviso quando se desbloqueiam.
+- **Conquistas** — separador Conquistas (Tab): 58 conquistas do grupo em 5 categorias, com progresso e aviso quando se desbloqueiam.
 - **9–10. Crafting e construção** — todas as receitas das 5 estações + fogueira (em `shared/data/recipes.json`), modo de construção com pré-visualização, recolher blocos, martelo, armadilhas, minas, torres automáticas (balas de um baú encostado), geradores, holofotes, luz real à noite.
 - **11. Progressão** — XP, níveis e as 20 habilidades das 4 árvores.
 - **12. Podridão e vitória** — a Podridão cresce todas as noites, infeta, apodrece paredes; Purificador limpa 30 blocos; levá-lo ao Coração da Podridão inicia o cerco final de 3 min → vitória e modo livre.
@@ -126,9 +146,9 @@ Os mapas estão em `shared/data/estruturas/` e abrem no [Tiled](https://www.mape
 Ao abrir, a app pergunta ao GitHub (`chicaoooo/Rotbound`) qual é o último Release. Se houver uma versão mais recente, o menu mostra um aviso com o botão **Atualizar**, que descarrega o instalador e o abre.
 
 Para publicar uma versão nova:
-1. `npm run versao 0.6.0` (muda a versão no jogo e no instalador).
-2. `npm run instalador` (como administrador) → `dist/Rotbound Setup 0.6.0.exe`.
-3. No GitHub: **Releases → Draft a new release**, tag **`v0.6.0`**, anexa o `Rotbound Setup 0.6.0.exe` e publica.
+1. `npm run versao 0.8.0` (muda a versão no jogo e no instalador).
+2. `npm run instalador` (como administrador) → `dist/Rotbound Setup 0.8.0.exe`.
+3. No GitHub: **Releases → Draft a new release**, tag **`v0.8.0`**, anexa o `Rotbound Setup 0.8.0.exe` e publica.
 
 O repositório tem de ser **público** (com um repositório privado a app não consegue ver os Releases).
 
@@ -136,6 +156,6 @@ O repositório tem de ser **público** (com um repositório privado a app não c
 Num PC com Windows e Node.js instalado, dentro da pasta do projeto:
 ```bash
 npm install
-npm run exe          # dist/Rotbound-0.6.0-portatil.exe  (um só ficheiro, não instala nada)
-npm run instalador   # dist/Rotbound Setup 0.6.0.exe       (instalador com atalhos)
+npm run exe          # dist/Rotbound-0.8.0-portatil.exe  (um só ficheiro, não instala nada)
+npm run instalador   # dist/Rotbound Setup 0.8.0.exe       (instalador com atalhos)
 ```

@@ -808,5 +808,8 @@
   "omelete": {"name": "Omelete", "kind": "food", "stack": 10, "food": 36},
   "bolo": {"name": "Bolo de bagas", "kind": "food", "stack": 10, "food": 60, "regen": 25},
   "vedacao": {"name": "Vedação", "kind": "place", "stack": 50, "obj": 91},
-  "cancela": {"name": "Cancela", "kind": "place", "stack": 20, "obj": 92}
+  "cancela": {"name": "Cancela", "kind": "place", "stack": 20, "obj": 92},
+  "escada_casa": {"name": "Escada de interior", "kind": "place", "stack": 5, "obj": 97, "desc": "Abre um andar por cima. Aumenta-o com soalho."},
+  "janela": {"name": "Janela", "kind": "place", "stack": 20, "obj": 99, "desc": "Não deixa passar ninguém, mas dá para disparar através dela."},
+  "soalho": {"name": "Soalho", "kind": "place", "stack": 50, "floor": true, "desc": "Chão para aumentar os andares de cima."}
 }

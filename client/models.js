@@ -113,6 +113,13 @@ const car = () => M((m) => {
   for (const a of [-1, 1]) { for (const b of [-0.46, 0.48]) m.box(a * 0.46, 0, b, 0.16, 0.44, 0.44, 0x1c1c1e); m.box(a * 0.34, 0.5, -0.76, 0.18, 0.12, 0.04, 0xd8d0a8); m.box(a * 0.36, 0.5, 0.76, 0.16, 0.1, 0.04, 0x8a2020); }
   m.box(0.2, 0.735, -0.5, 0.35, 0.02, 0.3, 0x5a3a20); m.box(-0.3, 0.735, -0.4, 0.2, 0.02, 0.18, 0x6a4424);
 });
+// carro avariado: o mesmo feitio do que se conduz, sem capô e com o motor à vista
+const wreck = () => M((m) => {
+  const c = 0x4a6b86, d = mul(c, 0.8), k = 0x1c1c1e, g = 0x22303a; m.box(0, 0.3, 0, 1.56, 0.5, 3.4, c); m.box(0, 0.8, 1.14, 1.3, 0.1, 0.96, 0x26282a); m.box(0, 0.86, 1.1, 0.6, 0.16, 0.6, 0x6e7074); m.box(0.4, 0.86, 1.3, 0.24, 0.14, 0.3, 0x8a4a2a); m.box(-0.42, 0.86, 1.0, 0.2, 0.1, 0.4, 0x3a3a3e);
+  m.box(0, 0.84, 0.52, 1.44, 0.05, 1.0, d, { rx: -1.15 }); m.box(0, 0.8, -1.3, 1.5, 0.14, 0.8, c); m.box(0, 0.8, -0.3, 1.36, 0.6, 1.3, g); m.box(0, 1.4, -0.3, 1.4, 0.07, 1.34, c);
+  for (const a of [-1, 1]) { for (const z of [-0.98, -0.3, 0.38]) m.box(a * 0.69, 0.8, z, 0.07, 0.6, 0.07, c); m.box(a * 0.5, 0.55, 1.71, 0.28, 0.16, 0.04, 0xcfc8a4); m.box(a * 0.56, 0.58, -1.71, 0.26, 0.14, 0.04, 0x7a2020); for (const z of [-1.05, 1.08]) if (a + z < 2) m.box(a * 0.72, 0, z, 0.2, 0.58, 0.58, k); }
+  m.box(0, 0.3, 1.73, 1.6, 0.14, 0.08, 0x585a5c); m.box(0, 0.3, -1.73, 1.6, 0.14, 0.08, 0x585a5c); m.box(0.5, 0.45, -0.1, 0.57, 0.28, 0.5, 0x7a4a2c); m.box(1.05, 0, 1.5, 0.3, 0.12, 0.4, 0xa03028);
+});
 const torch = () => M((m) => { m.cone(0, 0, 0, 0.055, 0.045, 1.1, 5, WOOD); m.box(0, 1.02, 0, 0.13, 0.13, 0.13, 0x3a2a1a); m.cone(0, 1.12, 0, 0.1, 0, 0.34, 5, 0xff9a30, { glow: 2.2, sway: 0.03 }); m.cone(0, 1.12, 0, 0.055, 0, 0.22, 4, 0xffe890, { glow: 3, sway: 0.03 }); });
 const fire = () => M((m, r) => { for (let i = 0; i < 9; i++) { const a = i / 9 * 6.28; m.rock(Math.cos(a) * 0.4, -0.02, Math.sin(a) * 0.4, 0.11, 0.17, 0.11, i, 0x7a7a7e); } for (let i = 0; i < 5; i++) m.box(0, 0.08, 0, 0.08, 0.09, 0.6, WOOD2, { ry: i * 1.26, rx: 0.35 }); for (let i = 0; i < 5; i++) { const a = i * 1.3; m.cone(Math.cos(a) * 0.11, 0.1, Math.sin(a) * 0.11, 0.12, 0, 0.42 + r() * 0.3, 5, i % 2 ? 0xffb040 : 0xff7420, { glow: 2.2, sway: 0.05 }); } m.cone(0, 0.1, 0, 0.1, 0, 0.55, 5, 0xffec9a, { glow: 3, sway: 0.05 }); });
 const machine = (body, accent, fn) => M((m, r) => { m.box(0, 0, 0, 0.96, 0.1, 0.96, mul(body, 0.6)); m.box(0, 0.1, 0, 0.9, 0.86, 0.9, body, { top: mul(body, 1.15) }); fn(m, r, accent); });
@@ -179,6 +186,11 @@ const lamp = (on) => M((m) => { m.box(0, 0, 0, 0.6, 0.14, 0.6, 0x566c68); m.cone
 const kelp = (n, H, seed) => M((m, r) => { for (let i = 0; i < n; i++) { const a = r() * 6.28, q = Math.sqrt(r()) * 0.36; let x = Math.cos(a) * q, z = Math.sin(a) * q; const h = H * (0.55 + r() * 0.45), seg = 4, c = [0x2f7a4c, 0x46a064, 0x3a8c44][(r() * 3) | 0], b = r() * 3.14, w = 0.07, ux = Math.cos(b) * w, uz = Math.sin(b) * w; for (let k = 0; k < seg; k++) { const nx = x + (r() - 0.5) * 0.16, nz = z + (r() - 0.5) * 0.16, y0 = k / seg * h - 0.04, y1 = (k + 1) / seg * h, t = k === seg - 1 ? 0.15 : 1; m.quad([x - ux, y0, z - uz], [x + ux, y0, z + uz], [nx + ux * t, y1, nz + uz * t], [nx - ux * t, y1, nz - uz * t], mul(c, 0.75 + k * 0.12), { sway: 0.1, up: 1 }); x = nx; z = nz; } } }, seed);
 
 // objeto → lista de variantes de molde (as paredes e a rocha funda são blocos; ver view3d.js)
+// escada íngreme com corrimão e alçapão, a saída no andar de cima e a janela com vidro partido
+function stairUp() { const m = new Mold(); for (let i = 0; i < 9; i++) m.box(0, 0.12 + i * 0.28, 0.4 - i * 0.095, 0.72, 0.06, 0.24, i & 1 ? 0xa87844 : 0x9a6c3c); for (const k of [-0.4, 0.4]) { m.box(k, -0.02, 0, 0.07, 2.72, 0.14, 0x5a3c22, { rx: 0.32 * -1 }); m.box(k, 0.75, 0.2, 0.05, 2.2, 0.06, 0x6e4a2a, { rx: -0.32 }); } m.box(0, 2.42, 0, 1, 0.09, 1, 0x1a1410); for (const k of [-0.47, 0.47]) { m.box(k, 2.36, 0, 0.08, 0.13, 1, 0x5a3c22); m.box(0, 2.36, k, 1, 0.13, 0.08, 0x5a3c22); } return m.done(); }
+function stairTop() { const m = new Mold(); m.box(0, 0, 0, 0.9, 0.012, 0.9, 0x0c0a08); for (let i = 0; i < 3; i++) m.box(0, 0.012 + i * 0.006, 0.28 - i * 0.2, 0.7, 0.012, 0.12, [0x7a5630, 0x5a4024, 0x3a2a18][i]); for (const k of [-0.46, 0.46]) { for (const z of [-0.46, 0.46]) m.box(k, 0, z, 0.07, 0.95, 0.07, 0x5a3c22); m.box(k, 0.88, 0, 0.06, 0.06, 0.92, 0x7a5430); m.box(k, 0.45, 0, 0.04, 0.05, 0.92, 0x6a4826); } m.box(0, 0.88, -0.46, 0.92, 0.06, 0.06, 0x7a5430); m.box(0, 0.45, -0.46, 0.92, 0.05, 0.04, 0x6a4826); return m.done(); }
+function windowMold() { const m = new Mold(), c = 0xa89a82, w = 0x6a4c30, H = WALL_H; m.box(0, -0.2, 0, 1, 1.12, 0.3, c); m.box(0, 2.02, 0, 1, H - 2.02, 0.3, c); for (const k of [-0.45, 0.45]) m.box(k, 0.92, 0, 0.1, 1.1, 0.3, c); m.box(0, 0.9, 0, 1, 0.07, 0.42, w); m.box(0, 1.98, 0, 0.84, 0.06, 0.34, w); for (const k of [-0.39, 0.39]) m.box(k, 0.95, 0, 0.05, 1.05, 0.34, w); m.box(0, 0.95, 0, 0.035, 1.05, 0.06, w); m.tri([0.02, 0.97, 0], [0.37, 0.97, 0], [0.37, 1.3, 0], 0xa8d4dc).tri([-0.37, 1.98, 0], [-0.37, 1.6, 0], [-0.1, 1.98, 0], 0xa8d4dc); return m.done(); }
+
 export const MOLDS = {
   [O.ARBUSTO]: [bush(false)], [O.ARBUSTO_VAZIO]: [bush(false, 0x4b6a34)], [O.ARBUSTO_BAGAS]: [bush(true)],
   [O.ERVA_ALTA]: [blades(34, 0.46, 0.4, 0.95, [0x6c9a40, 0x578434, 0x84ac52], 40), blades(30, 0.46, 0.4, 0.85, [0x6c9a40, 0x4e7a30, 0x9cb45c], 41)],
@@ -186,7 +198,7 @@ export const MOLDS = {
   [O.CULTIVO]: [M((m, r) => { for (const x of [-0.25, 0.25]) { m.box(x, -0.04, 0, 0.3, 0.1, 1, 0x5a3e28); for (let i = 0; i < 4; i++) { const z = -0.36 + i * 0.24; m.cone(x, 0.05, z, 0.1, 0.02, 0.4 + r() * 0.2, 5, 0x6a9a38, { sway: 0.1 }); m.box(x, 0.3, z, 0.1, 0.1, 0.1, r() < 0.5 ? 0xc84038 : 0xd8b040, { sway: 0.1 }); } } }, 43)],
   [O.PEDRAS]: [M((m, r) => { for (let i = 0; i < 4; i++) { const s = 0.1 + r() * 0.08; m.rock((r() - 0.5) * 0.6, -0.02, (r() - 0.5) * 0.6, s, s * 1.3, s, i + 5, 0x9a9aa0); } }, 45)],
   [O.ROCHA]: [rocks(null, 3), rocks(null, 8), rocks(null, 15)], [O.CARVAO]: [rocks({ c: 0x17171b }, 21)], [O.FERRO]: [rocks({ c: 0xc87840, g: 0.04 }, 22)], [O.ENXOFRE]: [rocks({ c: 0xecd638, g: 0.1 }, 23)], [O.CRISTAL]: [crystal()],
-  [O.CARRO]: [car()], [O.CAIXOTE]: [crate(0xa97a48)], [O.CAIXOTE_MINA]: [crate(0x86643e, 0xe8b040)], [O.CAIXA_MILITAR]: [crate(0x5a6b3c, 0xe8e0c0)],
+  [O.CARRO]: [car()], [O.CARRO_AVARIADO]: [wreck()], [O.CAIXOTE]: [crate(0xa97a48)], [O.CAIXOTE_MINA]: [crate(0x86643e, 0xe8b040)], [O.CAIXA_MILITAR]: [crate(0x5a6b3c, 0xe8e0c0)],
   [O.CAMA_VELHA]: [bed(0x5f6a80, true)], [O.CAMA]: [bed(CLOTH)],
   [O.BOMBA_GAS]: [M((m) => { m.box(0, 0, 0, 0.8, 0.12, 0.6, 0x8a8a8a); m.box(0, 0.12, 0, 0.6, 1.5, 0.42, 0xb03028); m.box(0, 1.62, 0, 0.66, 0.24, 0.46, 0xe8e4da); for (const s of [-1, 1]) m.box(0, 1.05, s * 0.215, 0.44, 0.34, 0.01, 0x1c2a22, { glow: 0.02 }); m.box(0.34, 0.55, 0, 0.08, 0.6, 0.08, 0x1c1c1c); m.box(0.36, 1.05, 0.08, 0.09, 0.16, 0.24, 0x2c2c2c); })],
   [O.ARMARIO_MED]: [M((m) => { m.box(0, 0, 0, 0.9, 1.75, 0.5, 0xe4e4de); for (const s of [-1, 1]) { m.box(0, 0.08, s * 0.255, 0.02, 1.6, 0.01, 0x9aa0a0); m.box(0, 1.05, s * 0.262, 0.42, 0.14, 0.01, 0xcc2a2a); m.box(0, 0.91, s * 0.264, 0.14, 0.42, 0.01, 0xcc2a2a); } })],
@@ -208,6 +220,7 @@ export const MOLDS = {
   [O.LABORATORIO]: [table(0xc8ccca, greenLab)],
   [O.BAU]: [M((m) => { const c = 0x8e5a2e; m.box(0, 0, 0, 0.86, 0.46, 0.6, c); m.box(0, 0.48, 0, 0.9, 0.2, 0.64, mul(c, 0.85)); m.box(0, 0.68, 0, 0.9, 0.06, 0.46, mul(c, 0.95)); for (const a of [-0.34, 0.34]) m.box(a, 0, 0, 0.07, 0.75, 0.67, 0x5c5c60); for (const s of [-1, 1]) m.box(0, 0.38, s * 0.33, 0.14, 0.18, 0.03, 0xe0b840, { glow: 0.06 }); })],
   [O.PURIFICADOR]: [machine(0x4d626a, 0, (m) => { m.cone(0, 0.96, 0, 0.36, 0.28, 0.16, 10, 0x38474e); m.cone(0, 1.12, 0, 0.22, 0.22, 0.75, 10, 0x50ffb0, { glow: 1.5 }); m.cone(0, 1.87, 0, 0.3, 0.14, 0.22, 10, 0x38474e); for (const s of [-1, 1]) m.box(0, 0.4, s * 0.455, 0.5, 0.3, 0.01, 0x50ffb0, { glow: 0.9 }); for (let i = 0; i < 4; i++) { const a = i * 1.571 + 0.785; m.box(Math.cos(a) * 0.5, 0, Math.sin(a) * 0.5, 0.1, 1.5, 0.1, 0x38474e); } })],
+  [O.ESCADA_CASA]: [stairUp()], [O.ESCADA_TOPO]: [stairTop()], [O.JANELA]: [windowMold()],
   [O.ENTRADA_MINA]: [mine52()], [O.ESCADA]: [ladder()], [O.COGUMELO]: [shrooms()],
   [O.ALGAS]: [kelp(5, 1.5, 50), kelp(4, 2.4, 51), kelp(6, 1, 52)],
   [O.CORAL]: [0, 1, 2].map((v) => M((m, r) => { const c = [0xe05a90, 0xf08a50, 0xb060d0][v]; for (let i = 0; i < 7; i++) { const a = i * 0.9 + r(), L = 0.14 + r() * 0.3, h = 0.4 + r() * 0.6; m.cone(0, -0.05, 0, 0.1, 0.06, h, 5, mul(c, 0.8 + r() * 0.35), { lx: Math.cos(a) * L, lz: Math.sin(a) * L, glow: 0.35 }); m.rock(Math.cos(a) * L, h - 0.1, Math.sin(a) * L, 0.1, 0.16, 0.1, i, mul(c, 1.25), { glow: 0.7, n: 5, m: 2 }); } }, 55 + v)),
@@ -232,17 +245,18 @@ export const BLOCKS = {
   [O.PAREDE_PEDRA]: { c: 0x8e8e94, s: 'pedra' }, [O.PAREDE_METAL]: { c: 0x74858a, s: 'metal' }, [O.ROCHA_FUNDA]: { c: 0x4e4758, s: 'rocha' },
   [O.PAREDE_RUINA]: { c: 0x7e9892, s: 'pedra' }, [O.SELO]: { c: 0x9a8248, s: 'pedra' }, [O.CASCO]: { c: 0x66503c, s: 'tabua' },
 };
-export const DOORS = new Set([O.PORTA_MADEIRA, O.PORTA_METAL, O.PORTA_MADEIRA_ABERTA, O.PORTA_METAL_ABERTA]);
+export const DOORS = new Set([O.PORTA_MADEIRA, O.PORTA_METAL, O.PORTA_MADEIRA_ABERTA, O.PORTA_METAL_ABERTA, O.JANELA]); // e janelas: encaixam nas paredes da mesma maneira
 
 // altura e raio que contam para a mira
 export const AIM = OBJECTS.map((d) => d && d.id ? [0.95, 0.46] : [0, 0]);
 for (const k of Object.keys(BLOCKS)) AIM[k] = [WALL_H, 0.5];
 for (const k of DOORS) AIM[k] = [WALL_H, 0.5];
+AIM[O.CARRO_AVARIADO] = [1.3, 0.7];
 Object.assign(AIM, {
   [O.ARVORE]: [2.6, 0.3], [O.ARVORE_MORTA]: [2.6, 0.28], [O.ERVA_ALTA]: [0.75, 0.4], [O.PEDRAS]: [0.25, 0.4], [O.ERVAS_MED]: [0.45, 0.35], [O.ARBUSTO]: [0.5, 0.45], [O.ARBUSTO_BAGAS]: [0.55, 0.45], [O.ARBUSTO_VAZIO]: [0.5, 0.45],
   ...Object.fromEntries([0, 1, 2, 3].flatMap(i => [[O.TRIGO_1 + i * 3, [0.25, 0.42]], [O.TRIGO_1 + i * 3 + 1, [0.5, 0.44]], [O.TRIGO_1 + i * 3 + 2, [i === 1 || i === 3 ? 0.4 : 0.9, 0.46]]])), [O.MERCADOR]: [2.2, 0.5], [O.CAIXA_AEREA]: [1, 0.5], [O.VEDACAO]: [1.1, 0.3], [O.CANCELA]: [1.1, 0.48], [O.CANCELA_ABERTA]: [1.1, 0.48], [O.FOGUEIRA_APAGADA]: [0.35, 0.45],
   [O.ESTANTE]: [2, 0.5], [O.ARMARIO_MED]: [1.75, 0.46], [O.BOMBA_GAS]: [1.85, 0.4], [O.CORACAO]: [2.6, 0.7], [O.TOCHA]: [1.45, 0.16], [O.FOGUEIRA]: [0.5, 0.45], [O.ESPIGOES]: [0.55, 0.5], [O.ARAME]: [0.6, 0.5], [O.MINA]: [0.16, 0.3],
-  [O.PURIFICADOR]: [2.1, 0.5], [O.HOLOFOTE]: [2.35, 0.34], [O.TORRE]: [1.25, 0.42], [O.FORJA]: [2, 0.48], [O.ENTRADA_MINA]: [1.1, 0.5], [O.ESCADA]: [2.7, 0.34], [O.COGUMELO]: [0.4, 0.4], [O.CAMA]: [0.6, 0.5], [O.CAMA_VELHA]: [0.6, 0.5], [O.CULTIVO]: [0.55, 0.5], [O.PLACA]: [1.1, 0.28], [O.CARRO]: [1.15, 0.52], [O.TENDA]: [1.2, 0.5], [O.ALGAS]: [1.2, 0.3], [O.OSTRA]: [0.45, 0.4], [O.BOLHAS]: [0.3, 0.4], [O.TABULETA]: [1.15, 0.34], [O.ESTATUA]: [1.45, 0.46], [O.ALAVANCA]: [1, 0.34],
+  [O.PURIFICADOR]: [2.1, 0.5], [O.HOLOFOTE]: [2.35, 0.34], [O.TORRE]: [1.25, 0.42], [O.FORJA]: [2, 0.48], [O.ENTRADA_MINA]: [1.1, 0.5], [O.ESCADA]: [2.7, 0.34], [O.ESCADA_CASA]: [2.4, 0.46], [O.ESCADA_TOPO]: [0.9, 0.46], [O.COGUMELO]: [0.4, 0.4], [O.CAMA]: [0.6, 0.5], [O.CAMA_VELHA]: [0.6, 0.5], [O.CULTIVO]: [0.55, 0.5], [O.PLACA]: [1.1, 0.28], [O.CARRO]: [1.15, 0.52], [O.TENDA]: [1.2, 0.5], [O.ALGAS]: [1.2, 0.3], [O.OSTRA]: [0.45, 0.4], [O.BOLHAS]: [0.3, 0.4], [O.TABULETA]: [1.15, 0.34], [O.ESTATUA]: [1.45, 0.46], [O.ALAVANCA]: [1, 0.34],
 });
 for (let i = 0; i < 8; i++) AIM[O.PILAR_PEIXE + i] = [1.55, 0.42]; AIM[O.LUZ_APAGADA] = AIM[O.LUZ_ACESA] = [1.25, 0.34];
 export const TERRAIN_INDOOR = new Set([T.SOALHO, T.LADRILHO]);

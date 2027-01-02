@@ -53,6 +53,11 @@ export const ACHIEVEMENTS = [
   { id: 'acampamento', cat: 'Combate', t: 'A cavalaria chegou', d: 'Liberta 3 acampamentos cercados.', ev: 'event', k: 'acampamento', n: 3, icon: 'kit_medico' },
   { id: 'meteorito', cat: 'Exploração', t: 'Estrela cadente', d: 'Parte o cristal de um meteorito.', ev: 'event', k: 'meteorito', n: 1, icon: 'cristal' },
   { id: 'mercador', cat: 'Progresso', t: 'Bom cliente', d: 'Faz 10 negócios com mercadores.', ev: 'buy', n: 10, icon: 'mochila' },
+  { id: 'recruta', cat: 'Sobrevivência', t: 'Já não estás sozinho', d: 'Recruta um sobrevivente.', ev: 'recruit', n: 1, icon: 'ligadura' },
+  { id: 'aldeia', cat: 'Sobrevivência', t: 'Uma aldeia', d: 'Recruta 4 sobreviventes.', ev: 'recruit', n: 4, icon: 'cama' },
+  { id: 'carro', cat: 'Sobrevivência', t: 'Pega de empurrão', d: 'Põe um carro avariado a andar.', ev: 'car', n: 1, icon: 'combustivel' },
+  { id: 'atropelo', cat: 'Combate', t: 'Prioridade à direita', d: 'Atropela 30 zombies.', ev: 'runover', n: 30, icon: 'sucata' },
+  { id: 'cao', cat: 'Sobrevivência', t: 'O melhor amigo', d: 'Ganha a confiança de um cão.', ev: 'dog', n: 1, icon: 'carne_cozinhada' },
   // Progresso
   { id: 'livros10', cat: 'Progresso', t: 'Rato de biblioteca', d: 'Lê 10 livros.', ev: 'read', n: 10, icon: 'livro_carpintaria' },
   { id: 'livrostodos', cat: 'Progresso', t: 'Enciclopédia', d: 'Aprende todas as receitas de todas as bancadas.', ev: 'unlock', k: ['bancada', 'forja', 'bancada_armas', 'laboratorio'], n: 4, icon: 'livro_quimica' },

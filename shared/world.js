@@ -1,4 +1,5 @@
 // Mundo em grelha: chunks, geração procedural com seed, Podridão e colisões.
+import { stepCar, carPush } from './car.js';
 import { CHUNK, CHUNKS, CHUNKS_H, WORLD, WORLD_H, CENTER, T, O, OBJECTS, TERRAIN, PLAYER, SEA_TOP, ROOF_Z, isSea, seaLow, hash2 } from './constants.js';
 import { makeNoise2D, fbm, mulberry32 } from './noise.js';
 import { TEMPLATES, BY_BIOME, CHANCE, transform, CELL, isOutdoor } from './structures.js';
@@ -74,7 +75,7 @@ export class Rot {
 // ---------- Geração ----------
 export class Generator {
   constructor(seed) {
-    this.seed = seed >>> 0;
+    this.seed = seed >>> 0; this.sites = new Map(); // casas de cada chunk, para os andares
     this.nAlt = makeNoise2D(this.seed ^ 0x1111);
     this.nMoist = makeNoise2D(this.seed ^ 0x2222);
     this.nUrb = makeNoise2D(this.seed ^ 0x3333);
@@ -82,7 +83,7 @@ export class Generator {
     this.caves = new Caves(this); this.sea = new Sea(this);
   }
   biome(x, y) {
-    if (y >= WORLD) return isSea(y) ? 'lago' : 'caverna';
+    if (y >= WORLD * 3) y %= WORLD; if (y >= WORLD) return isSea(y) ? 'lago' : 'caverna';
     const dx = x - CENTER, dy = y - CENTER;
     const d = Math.sqrt(dx * dx + dy * dy) / CENTER;
     if (d < 0.055) return 'cratera';
@@ -99,7 +100,7 @@ export class Generator {
     return 'planicie';
   }
   generate(cx, cy) {
-    if (cy >= CHUNKS) { const ch = new Chunk(cx, cy); if (cy < CHUNKS * 2) this.caves.generate(ch); else if (cy < CHUNKS_H) this.sea.generate(ch); return ch; }
+    if (cy >= CHUNKS * 3) return this.upper(new Chunk(cx, cy)); if (cy >= CHUNKS) { const ch = new Chunk(cx, cy); if (cy < CHUNKS * 2) this.caves.generate(ch); else this.sea.generate(ch); return ch; }
     const ch = this.generateBase(cx, cy);
     this.caves.stampEntrance(ch);
     return ch;
@@ -169,7 +170,22 @@ export class Generator {
     }
     return ch;
   }
+  // andares de cima: as mesmas casas da rua, com as camadas «Andar» do mapa do Tiled
+  upper(ch) {
+    const L = (ch.cy / CHUNKS) | 0, cy = ch.cy % CHUNKS, k = ch.cx + cy * CHUNKS; if (!this.sites.has(k)) this.generateBase(ch.cx, cy); let n = 0;
+    for (const s of this.sites.get(k)) {
+      const rows = s.tpl.up?.[L - 3]; if (!rows) continue; const turn = (r) => transform(r, s.rot, s.mir), ground = turn(s.tpl.rows), grid = turn(rows), below = L === 3 ? ground : turn(s.tpl.up[L - 4]), rnd = mulberry32((hash2(ch.cx * 7 + L, cy * 7 + n++, this.seed + 313) * 4294967296) >>> 0);
+      // casas que alguém já tinha mexido antes de haver andares ficam como estavam
+      if (this.groundO && ground.some((r, y) => r.some((c, x) => c === 'S' && this.groundO(ch.cx * CHUNK + s.x + x, cy * CHUNK + s.y + y) !== O.ESCADA_CASA))) continue;
+      for (let y = 0; y < grid.length; y++) for (let x = 0; x < grid[0].length; x++) {
+        const c = grid[y][x], i = (s.y + y) * CHUNK + s.x + x; if (c === ' ') continue; ch.t[i] = s.tpl.floor ?? T.SOALHO;
+        const o = below[y][x] === 'S' ? O.ESCADA_TOPO : c === 'S' ? O.ESCADA_CASA : CELL[c] ? CELL[c](rnd()) : 0; ch.o[i] = o; ch.h[i] = OBJECTS[o].hp;
+      }
+    }
+    return ch;
+  }
   structures(ch) {
+    const sites = []; this.sites.set(ch.cx + ch.cy * CHUNKS, sites);
     const rnd = mulberry32((hash2(ch.cx, ch.cy, this.seed + 99) * 4294967296) >>> 0);
     const b = this.biome(ch.cx * CHUNK + 16, ch.cy * CHUNK + 16);
     const dist = Math.hypot(ch.cx * CHUNK + 16 - CENTER, ch.cy * CHUNK + 16 - CENTER) / CENTER;
@@ -181,7 +197,7 @@ export class Generator {
       let s2 = 0; for (const [, w] of list) s2 += w; let r = rnd() * s2; let name = list[0][0];
       for (const [n, w] of list) { r -= w; if (r <= 0) { name = n; break; } }
       const tpl = TEMPLATES[name];
-      const grid = transform(tpl.rows, (rnd() * 4) | 0, rnd() < 0.5);
+      const rot = (rnd() * 4) | 0, mir = rnd() < 0.5, grid = transform(tpl.rows, rot, mir);
       const h = grid.length, w = grid[0].length;
       if (w > CHUNK - 2 || h > CHUNK - 2) continue;
       for (let attempt = 0; attempt < 8; attempt++) {
@@ -191,7 +207,7 @@ export class Generator {
         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const t = ch.t[(ly + y) * CHUNK + lx + x]; if (t === T.AGUA || t === T.AGUA_FUNDA) wet++; }
         if (wet > 2) continue;
         occupied.push([lx, ly, w, h]);
-        this.stamp(ch, tpl, grid, lx, ly, rnd);
+        this.stamp(ch, tpl, grid, lx, ly, rnd); sites.push({ tpl, rot, mir, x: lx, y: ly });
         break;
       }
     }
@@ -203,7 +219,7 @@ export class Generator {
       if (c === 'a' || c === 'g') ch.t[i] = T.ASFALTO;
       if (c === 'p' && tpl.field != null) ch.t[i] = tpl.field;
       if (ch.t[i] === T.AGUA || ch.t[i] === T.AGUA_FUNDA) ch.t[i] = T.LAMA;
-      const f = CELL[c]; const o = f ? f(rnd()) : 0;
+      const f = CELL[c]; const o = c === 'S' ? O.ESCADA_CASA : f ? f(rnd()) : 0;
       ch.o[i] = o; ch.h[i] = OBJECTS[o].hp;
     }
   }
@@ -254,7 +270,7 @@ function floorAt(world, p) {
 export function stepPlayer(p, inp, world, dt) {
   const res = { ran: false, dodged: false, moved: false, jumped: false, landed: false };
   if (p.z == null) { p.z = 0; p.vz = 0; }
-  if (p.dead || p.lying) { p.z = p.vz = 0; return res; }
+  if (p.dead || p.lying) { p.z = p.vz = 0; return res; } if (p.car) return stepCar(p, inp, world, dt);
   let mx = inp.mx || 0, my = inp.my || 0;
   const len = Math.hypot(mx, my);
   if (len > 1) { mx /= len; my /= len; }
@@ -305,6 +321,7 @@ export function stepPlayer(p, inp, world, dt) {
     if (p.vz <= 0 && p.z <= f) { res.landed = before - f > 0.02; p.z = f; p.vz = 0; }
   }
   if (vx || vy) { collideMove(above(world, p.z), p, vx * dt, vy * dt, PLAYER.r); res.moved = true; }
+  if (!swim && p.z < 1.1) carPush(p, world, collideMove);
   return res;
 }
 

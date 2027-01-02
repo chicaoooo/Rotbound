@@ -15,6 +15,7 @@ import { MAIN, DAILY } from '../server/quests.js';
 import { ACHIEVEMENTS } from '../server/achievements.js';
 import { TEMPLATES } from '../shared/structures.js';
 import { encode, decode } from '../client/voice.js';
+import { CROPS } from '../shared/crops.js';
 import { O, T, OBJECTS, TERRAIN, CHUNK, CHUNKS, WORLD, VERSION } from '../shared/constants.js';
 
 loadData();
@@ -177,6 +178,85 @@ test('tempo: a chuva apaga fogueiras ao relento, rega a horta e o raio queima á
     g.addItem(p, 'madeira', 1); p.x = 1002.5; g.interact(p, 1003.5, 1000.5); assert.equal(w.getO(1003, 1000), O.FOGUEIRA); g.setTile(1015, 1000, O.ARVORE); g.weather.strike(1015, 1001); assert.equal(w.getO(1015, 1000), O.ARVORE_MORTA);
   } finally { srv.close(); }
 });
+test('sobreviventes: recrutar, lutar, guardar, recolher, tratar da quinta, comer e cair', async () => {
+  const srv = await host(); try {
+    const { g, p, w } = field(srv), P = g.people, run = (s, f) => { for (let i = 0; i < s * 20; i++) { g.tick++; g.buildHash(); for (const e of [...g.entities.values()]) if (!e.dead) { if (e.kind === 'n') P.tick(e, 1 / 20); else if (e.kind === 'z') g.updateZombie(e, 1 / 20); } if (f?.()) return true; } return false; }; g.phase = 'dia';
+    const e = P.make('sobrevivente', 1003.5, 1000.5); e.seen = true; const z = g.spawnZombie('errante', 1006, 1000.5); g.buildHash(); p.x = 1002.5; g.interact(p, e.x, e.y); assert.ok(!e.tame, 'não vem com zombies por perto'); g.entities.delete(z.id); g.buildHash(); g.interact(p, e.x, e.y); assert.ok(e.tame); assert.equal(e.job, 'seguir');
+    // segue por uma porta fechada, fecha-a atrás de si e não sai pela parede
+    for (let y = 995; y <= 1005; y++) g.setTile(1008, y, O.PAREDE_MADEIRA); for (let x = 1008; x < 1018; x++) { g.setTile(x, 995, O.PAREDE_MADEIRA); g.setTile(x, 1005, O.PAREDE_MADEIRA); } for (let y = 995; y <= 1005; y++) g.setTile(1017, y, O.PAREDE_MADEIRA); g.setTile(1008, 1003, O.PORTA_MADEIRA);
+    p.x = 1013.5; p.y = 998.5; assert.ok(run(12, () => Math.hypot(e.x - p.x, e.y - p.y) < 3.5 && e.x > 1009.5), 'entrou na casa'); run(3); assert.equal(w.getO(1008, 1003), O.PORTA_MADEIRA, 'porta fechada');
+    // guarda: mata quem se aproxima; balas do jogador não o atingem
+    P.order(p, { id: e.id, a: 'guardar' }); const z2 = g.spawnZombie('errante', 1015, 1003.5, { elite: false }); z2.hp = 30; assert.ok(run(15, () => z2.dead), 'matou o zombie'); g.buildHash(); assert.ok(![...g.queryEnts(e.x, e.y, 3)].includes(e));
+    // os zombies também lhes batem; cai e levanta-se com uma ligadura
+    e.hp = 5; P.hurt(e, 50, null); assert.ok(e.dn > 0); p.x = e.x + 1; p.y = e.y; g.interact(p, e.x, e.y); assert.ok(e.dn > 0, 'sem ligadura não'); g.addItem(p, 'ligadura', 1); p.sel = 7; g.interact(p, e.x, e.y); assert.equal(e.dn, 0); assert.equal(g.count(p, 'ligadura'), 0);
+    // recolher: enche o baú
+    p.x = 1000.5; p.y = 1000.5; e.x = 1001.5; e.y = 1000.5; g.setTile(998, 1000, O.BAU); for (const [x, y] of [[995, 995], [1002, 993], [1004, 1006]]) g.setTile(x, y, O.ARVORE); P.order(p, { id: e.id, a: 'recolher' }); e.food = 100;
+    assert.ok(run(90, () => g.meta.get('998,1000')?.chest?.some(s => s?.id === 'madeira' && s.n >= 9)), 'madeira no baú'); assert.ok(g.regrow.length >= 3);
+    // come do baú
+    g.meta.get('998,1000').chest[5] = g.newItem('pao', 3); e.food = 30; run(11); assert.ok(e.food > 60, 'comeu'); assert.equal(g.meta.get('998,1000').chest[5].n, 2);
+    // quinta: rega, colhe e volta a semear
+    const c = CROPS.trigo; for (let i = 0; i < 4; i++) { g.setTerrain(1000 + i, 1004, T.HORTA); g.setTile(1000 + i, 1004, c.o + (i < 2 ? 2 : 0)); g.farm.crops.set(`${1000 + i},1004`, i < 2 ? 9999 : 0); } P.order(p, { id: e.id, a: 'quinta' });
+    assert.ok(run(40, () => g.meta.get('998,1000').chest.some(s => s?.id === c.out)), 'trigo no baú'); assert.equal(w.getO(1000, 1004), c.o); assert.equal(w.getT(1003, 1004), T.HORTA_MOLHADA);
+    // gravar e repor
+    const st = JSON.parse(JSON.stringify(P.state())); g.entities.clear(); P.restore(st); const r = P.team()[0]; assert.equal(r.name, e.name); assert.equal(r.job, 'quinta');
+    r.food = 0; r.starve = 1e6; g.meta.get('998,1000').chest.fill(null); run(0.1); assert.equal(P.team().length, 0, 'foi-se com fome');
+  } finally { srv.close(); }
+});
+test('cão: ganhar confiança, seguir, morder, mandar ficar e descansar em vez de morrer', async () => {
+  const srv = await host(); try {
+    const { g, p } = field(srv), P = g.people, d = P.make('cao', 1002, 1000.5), run = (s, f) => { for (let i = 0; i < s * 20; i++) { g.tick++; g.buildHash(); for (const e of [...g.entities.values()]) if (!e.dead) { if (e.kind === 'n') P.tick(e, 1 / 20); else g.updateZombie(e, 1 / 20); } if (f?.()) return true; } return false; }; g.phase = 'dia';
+    p.inv[7] = g.newItem('carne_crua', 5); p.sel = 7; for (let i = 0; i < 3; i++) g.interact(p, d.x, d.y); assert.ok(d.tame); assert.equal(p.inv[7].n, 2); p.x = 1012; assert.ok(run(6, () => Math.hypot(d.x - p.x, d.y - p.y) < 3));
+    const z = g.spawnZombie('errante', p.x + 5, p.y, { elite: false }); z.hp = 25; assert.ok(run(10, () => z.dead)); g.drops.clear(); p.sel = 6; p.x = d.x + 1; p.y = d.y; g.interact(p, d.x, d.y); assert.equal(d.job, 'ficar'); const x = d.x; p.x += 15; run(3); assert.ok(Math.abs(d.x - x) < 3);
+    P.hurt(d, 999, null); assert.ok(d.dn > 0); run(61); assert.ok(!d.dead && d.hp > 0 && !(d.dn > 0)); const l = P.list()[0]; assert.equal(l.k, 1);
+    assert.ok(g.events.start('sobrevivente') !== undefined); g.step(); g.encodeEntities(p);
+  } finally { srv.close(); }
+});
+test('andares: mapas, subir, descer, disparar da janela, zombies na escada, construir e saltar', async () => {
+  for (const [n, t] of Object.entries(TEMPLATES)) for (const u of t.up || []) { assert.equal(u.length, t.rows.length, n); for (const r of u) assert.equal(r.length, t.rows[0].length, n); }
+  const srv = await host(); try {
+    const { g, p, w } = field(srv), up = (y) => y + WORLD * 3, clear = () => { for (const e of [...g.entities.values()]) g.entities.delete(e.id); };
+    // casa gerada: há uma escada na rua e a saída por cima, no mesmo sítio
+    let hit = null; for (let cy = 20; cy < 44 && !hit; cy++) for (let cx = 20; cx < 44 && !hit; cx++) { w.ensure(cx, cy); const c = w.chunks.get(cx + cy * CHUNKS), i = c.o.indexOf(O.ESCADA_CASA); if (i >= 0) hit = [cx * CHUNK + i % CHUNK, cy * CHUNK + (i / CHUNK | 0)]; } assert.ok(hit); w.ensure(hit[0] / CHUNK | 0, up(hit[1]) / CHUNK | 0); assert.equal(w.getO(hit[0], up(hit[1])), O.ESCADA_TOPO);
+    // escada feita pelo jogador
+    p.inv[7] = g.newItem('escada_casa', 2); p.sel = 7; g.place(p, 1003, 1000); assert.equal(w.getO(1003, 1000), O.ESCADA_CASA); assert.equal(w.getO(1003, up(1000)), O.ESCADA_TOPO); assert.equal(w.getT(1002, up(999)), T.SOALHO);
+    p.x = 1002.2; g.interact(p, 1003.5, 1000.5); assert.ok(p.y > WORLD * 3, 'subiu'); assert.equal(p.msgs, undefined);
+    p.inv[7] = g.newItem('soalho', 10); const fx = Math.floor(p.x), fy = Math.floor(p.y); g.place(p, 1001, fy); assert.equal(w.getT(1001, fy), T.SOALHO); g.place(p, 998, fy); assert.equal(w.getT(998, fy), T.VAZIO, 'sem apoio não');
+    p.inv[7] = g.newItem('janela', 2); g.place(p, 1001, fy); assert.equal(w.getO(1001, fy), O.JANELA);
+    // da janela acerta-se na rua
+    clear(); p.x = 1002.5; p.y = fy + 0.5; const z = g.spawnZombie('errante', 995.5, fy % WORLD + 0.5, { elite: false }); g.buildHash(); const r = g.raycast(p.x - 0.4, p.y, Math.PI, 15, p); assert.equal(r.ent, z); assert.equal(g.nearestPlayer(z.x, z.y).p, p);
+    // o zombie sobe atrás do jogador
+    g.clock = 100; z.night = false; let up2 = false; for (let i = 0; i < 20 * 25 && !up2; i++) { p.hp = 100; z.aggro = 9; z.nx = z.x; z.ny = z.y; g.step(); up2 = z.y > WORLD * 3; } assert.ok(up2, 'o zombie subiu'); clear();
+    g.encodeEntities(p); g.setTile(1001, fy, 0, 0); p.x = 1001.5; p.y = fy + 0.5; p.hp = 100; g.interact(p, 1000.5, fy + 0.5); assert.ok(p.y < WORLD, 'saltou'); assert.ok(p.hp < 100 && p.hp > 50);
+    // desmontar a escada tira a saída
+    p.x = 1002.2; p.y = 1000.5; g.collect(p, 1003, 1000); assert.equal(w.getO(1003, up(1000)), 0);
+  } finally { srv.close(); }
+});
+test('carros: reparar, conduzir, prever, atropelar, bater, bagageira, boleia, sair e gravar', async () => {
+  const save = path.join(os.tmpdir(), `rb-carro-${process.pid}.json`), srv = await host({ savePath: save }); try {
+    const { g, p, w } = field(srv), drive = (n, mx, my, jump) => { for (let i = 0; i < n; i++) { p.inputs.push({ s: ++sq, mx, my, jump, a: 0, ax: 0, ay: 0 }); g.step(); } }; let sq = 0; g.clock = 200; g.spawnZombie = ((f) => (...a) => a[3]?.test ? f.apply(g, a) : null)(g.spawnZombie);
+    p.x = 1001.9; g.setTile(1003, 1000, O.CARRO_AVARIADO); g.interact(p, 1003.5, 1000.5); assert.equal(w.getO(1003, 1000), O.CARRO_AVARIADO, 'sem peças não'); g.addItem(p, 'componente', 4); g.addItem(p, 'combustivel', 2); p.sel = 7; p.inv[7] = null; g.interact(p, 1003.5, 1000.5); assert.equal(w.getO(1003, 1000), 0); assert.equal(g.count(p, 'componente'), 0); assert.equal(g.stats['car:*'], 1);
+    const c = [...g.cars.all()][0]; assert.ok(c.f > 0 && c.h > 0); c.a = 0; c.x = 990; c.y = 1000.5; p.x = 990; p.y = 1002; g.cars.list();
+    // a pé não se atravessa
+    for (let i = 0; i < 30; i++) { p.inputs.push({ s: ++sq, mx: 0, my: -1, a: 0, ax: 0, ay: 0 }); g.step(); } assert.ok(p.y > 1001.5, 'travado pelo carro');
+    g.interact(p, 990, 1000.5); assert.equal(p.car?.s, 0); const y0 = c.y, fuel = c.f, q = { x: p.x, y: p.y, car: { ...p.car } }; // o cliente prevê o mesmo caminho
+    for (let i = 0; i < 40; i++) { const inp = { s: ++sq, mx: i > 20 ? 0.5 : 0, my: -1, a: 0, ax: 0, ay: 0 }; stepPlayer(q, inp, w, 1 / 20); p.inputs.push(inp); g.step(); }
+    assert.ok(c.x > 996 && c.y > y0 + 0.2, `andou ${c.x}, ${c.y}`); assert.ok(Math.hypot(q.x - p.x, q.y - p.y) < 1e-6, 'previsão certa'); assert.ok(c.f < fuel); assert.equal(p.x, c.x);
+    g.interact(p); assert.ok(p.car, 'em andamento não se sai'); drive(40, 0, 0, true); assert.equal(c.v, 0);
+    // atropelar
+    c.x = p.x = 985; c.y = p.y = 1000.5; c.a = p.car.a = 0; const z = g.spawnZombie('errante', 995, 1000.5, { test: 1, elite: false }); g.updateZombie = () => {}; drive(45, 0, -1); assert.ok(z.dead || z.hp < z.maxHp * 0.3, 'atropelado'); g.entities.delete(z.id);
+    // bater numa parede
+    c.x = p.x = 985; for (let y = 996; y < 1006; y++) g.setTile(1000, y, O.PAREDE_BETAO, 9999); const h = c.h; drive(50, 0, -1); assert.ok(c.h < h, 'estragou-se'); assert.ok(c.x < 999, 'não atravessou'); for (let y = 996; y < 1006; y++) g.setTile(1000, y, 0, 0);
+    // a chapa aguenta pelo condutor
+    const hp = p.hp, h2 = c.h; g.hurtPlayer(p, 20, { x: 1, y: 1, def: {} }); assert.equal(p.hp, hp); assert.ok(c.h < h2);
+    // boleia: amigo e sobrevivente
+    drive(30, 0, 0, true); g.drops.clear(); const r = fake(g, 'Rui'); r.x = c.x; r.y = c.y + 1.3; g.interact(r, c.x, c.y); assert.equal(r.car?.s, 1); const e = g.people.make('sobrevivente', c.x - 3, c.y + 2, { tame: 1, lead: 'Quim', job: 'seguir' }); g.step(); assert.equal(e.ride, c.id); drive(20, 0, -1); assert.equal(r.x, c.x); assert.ok(Math.abs(e.x - c.x) < 1);
+    drive(60, 0, 0, true); g.interact(r); g.interact(p); assert.ok(!p.car && !r.car); g.step(); assert.equal(e.ride, 0); assert.ok(!w.solid(Math.floor(p.x), Math.floor(p.y)));
+    // abastecer, reparar e bagageira
+    e.x += 12; p.sel = 7; p.inv[7] = g.newItem('combustivel', 1); p.x = c.x; p.y = c.y + 1.2; c.f = 10; g.drops.clear(); g.interact(p, c.x, c.y); assert.equal(c.f, 35); g.addItem(p, 'sucata', 2); p.sel = p.inv.findIndex(i => i?.id === 'sucata'); const h3 = c.h = 100; g.interact(p, c.x, c.y); assert.ok(c.h > h3);
+    g.drops.clear(); p.sel = 7; c.a = 0; p.x = c.x - 2.1; p.y = c.y; g.interact(p, c.x - 1.6, c.y); assert.equal(p.openChest, `carro,${c.id}`); p.inv[7] = g.newItem('madeira', 5); g.invQuick(p, { c: 'p', i: 7 }); assert.equal(g.meta.get(p.openChest).chest[0].n, 5); g.step(); assert.ok(p.openChest); p.x += 20; g.step(); assert.equal(p.openChest, null);
+    g.save(); const g2 = (await host({ savePath: save })); try { const c2 = [...g2.game.cars.all()][0]; assert.equal(c2.id, c.id); assert.ok(Math.abs(c2.x - c.x) < 1e-6); assert.equal(c2.f, c.f); assert.equal(g2.game.meta.get(`carro,${c.id}`).chest[0].id, 'madeira'); } finally { g2.close(); }
+  } finally { srv.close(); fs.rmSync(save, { force: true }); }
+});
 test('quinta: cavar, semear, regar, colher, domesticar e criar', async () => {
   const srv = await host(); try {
     const { g, p, w } = field(srv), use = (id, x, y) => { let i = p.inv.findIndex(s => s?.id === id); if (i < 0) { i = p.inv.findIndex(s => !s); p.inv[i] = g.newItem(id, id.startsWith('sem') || id === 'racao' ? 20 : 1); } p.inv[7] = [p.inv[i], p.inv[i] = p.inv[7]][0]; p.sel = 7; p.cd = 0; p.input = { a: 0, ax: x + 0.5, ay: y + 0.5, fire: true }; g.playerAttack(p); };
@@ -211,7 +291,8 @@ test('salto: sobe e desce, passa por cima de objetos baixos e não atravessa par
   assert.equal(run(0, true).downed, undefined); const c = { x: 3, y: 0.5, downed: true, stamina: 100 }; stepPlayer(c, { jump: true }, w, 1 / 20); assert.equal(c.z, 0);
 });
 
-let bad = 0;
-for (const [n, f] of tests) { try { await f(); console.log('✓', n); } catch (e) { bad++; console.log('✗', n, '\n ', e.stack); } }
+const only = process.argv[2]; // opcional: só os testes cujo nome contém este texto
+let bad = 0, ran = 0;
+for (const [n, f] of tests) { if (only && !n.includes(only)) continue; ran++; try { await f(); console.log('✓', n); } catch (e) { bad++; console.log('✗', n, '\n ', e.stack); } }
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `${bad} de ${tests.length} testes falharam` : `${tests.length} testes passaram`); process.exit(bad ? 1 : 0);
+console.log(bad ? `${bad} de ${ran} testes falharam` : `${ran} testes passaram`); process.exit(bad ? 1 : 0);

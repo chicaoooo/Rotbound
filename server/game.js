@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  CHUNK, CHUNKS, CHUNKS_H, WORLD, WORLD_H, CENTER, isUnder, isSea, layerOf, SEA_TOP, ROOF_Z, AIR, SYMBOLS, seaLow, DT, TICK_RATE, ACTIVE_CHUNK_RADIUS, T, O, OBJECTS, TERRAIN, ZT, ANIMALS, PROJ, PLAYER,
+  CHUNK, CHUNKS, CHUNKS_H, WORLD, WORLD_H, CENTER, isUnder, isSea, isUp, layerOf, levelOf, openAir, relY, SEA_TOP, ROOF_Z, AIR, SYMBOLS, seaLow, DT, TICK_RATE, ACTIVE_CHUNK_RADIUS, T, O, OBJECTS, TERRAIN, ZT, ANIMALS, PROJ, PLAYER,
   PHASES, DAY_LENGTH, phaseAt, xpForLevel, SLOT, hash2, VERSION,
 } from '../shared/constants.js';
 import { BaseWorld, Generator, chunkKey, collideMove, stepPlayer, lineOfSight } from '../shared/world.js';
@@ -17,6 +17,9 @@ import { Trades } from './trade.js';
 import { Weather, WEATHER } from './weather.js';
 import { Events } from './events.js';
 import { Farm } from './farm.js';
+import { People } from './people.js';
+import { Floors } from './floors.js';
+import { Cars } from './cars.js';
 import { LIVESTOCK, FEED } from '../shared/crops.js';
 
 const key = (x, y) => x + ',' + y;
@@ -27,7 +30,7 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 
 class ServerWorld extends BaseWorld {
-  constructor(seed) { super(seed); this.gen = new Generator(seed); this.saved = new Map(); }
+  constructor(seed) { super(seed); this.gen = new Generator(seed); this.saved = new Map(); this.gen.groundO = (x, y) => { this.ensure((x / CHUNK) | 0, (y / CHUNK) | 0); return this.getO(x, y); }; }
   ensure(cx, cy) {
     if (cx < 0 || cy < 0 || cx >= CHUNKS || cy >= CHUNKS_H) return null;
     const k = chunkKey(cx, cy);
@@ -40,7 +43,7 @@ class ServerWorld extends BaseWorld {
         const e = cy < CHUNKS ? this.gen.caves.entranceIn(cx, cy) : null;
         if (e) { const i = (e.y % CHUNK) * CHUNK + (e.x % CHUNK); if (!OBJECTS[c.o[i]].built) { c.o[i] = O.ENTRADA_MINA; c.h[i] = OBJECTS[O.ENTRADA_MINA].hp; } }
       }
-      this.chunks.set(k, c);
+      this.chunks.set(k, c); if (cy >= CHUNKS * 3) c.up = c.t.some(t => t !== T.VAZIO); // há andares aqui?
     }
     return c;
   }
@@ -93,7 +96,7 @@ export class Game {
     this.finale = null;       // {x,y,t} — carga final do Purificador
     this.victory = false;
     this.log = opts.log || (() => {});
-    this.trades = new Trades(this); this.weather = new Weather(this); this.events = new Events(this); this.farm = new Farm(this); this.dirtyTerr = [];
+    this.trades = new Trades(this); this.weather = new Weather(this); this.events = new Events(this); this.farm = new Farm(this); this.people = new People(this); this.floors = new Floors(this); this.cars = new Cars(this); this.dirtyTerr = [];
     this.caveT = 8; this.seaT = 3;
     this.chunkPlayers = null;
     if (this.opts.savePath && fs.existsSync(this.opts.savePath)) this.load();
@@ -117,7 +120,7 @@ export class Game {
       cd: 0, reloadT: 0, reloadTotal: 0, staminaT: 0, vaccine: 0, shoutNight: -1, buffT: 0, buffMul: 1, regenT: 0,
       eHold: false, reviveT: 0, openChest: null, invDirty: true, sentChunks: new Set(), color: 0, build: false,
       hungerAcc: 0, regenAcc: 0, starveAcc: 0, lastHit: 0, newbie: !s,
-      backpack: null, explored: new Uint8Array(CHUNKS * CHUNKS_H / 8), mapQ: [],
+      backpack: null, explored: new Uint8Array(CHUNKS * CHUNKS * 3 / 8), mapQ: [],
     };
     if (s) Object.assign(p, {
       x: s.x, y: s.y, hp: s.hp, hunger: s.hunger, infection: s.infection, inv: s.inv, invSize: s.invSize, armor: s.armor,
@@ -155,7 +158,7 @@ export class Game {
   }
   removePlayer(id) {
     const p = this.players.get(id); if (!p) return;
-    this.trades.cancel(p, `${p.name} saiu do jogo.`);
+    this.trades.cancel(p, `${p.name} saiu do jogo.`); this.cars.leave(p, true);
     this.savePlayer(p);
     this.players.delete(id); this.ff.delete(id);
     this.broadcast({ t: 'n', text: `${p.name} saiu do jogo.` });
@@ -220,6 +223,7 @@ export class Game {
     const prev = this.world.getO(x, y);
     const k = key(x, y);
     if (prev !== o) {
+      if (prev === O.ESCADA_CASA) this.floors.removed(x, y);
       const po = OBJECTS[prev];
       if (po.built) this.built.delete(k);
       if (po.light) this.lights.delete(k);
@@ -343,6 +347,7 @@ export class Game {
       case 'unequip': return this.unequip(p, m.s | 0);
       case 'trade': return this.trades.handle(p, m);
       case 'buy': return this.events.buy(p, m.i | 0);
+      case 'npcdo': return this.people.order(p, m);
       case 'shopClose': p.shop = null; return;
       case 'mapq': if (Array.isArray(m.l) && p.mapQ.length < 4096) for (const k of m.l.slice(0, 512)) if (Number.isInteger(k) && k >= 0 && k < CHUNKS * CHUNKS_H && p.explored[k >> 3] >> (k & 7) & 1) p.mapQ.push(k); return;
     }
@@ -363,16 +368,18 @@ export class Game {
       }
       case 'dia': this.clock = Math.ceil(this.clock / DAY_LENGTH) * DAY_LENGTH + PHASES[0].dur + 1; return say('Dia.');
       case 'dar': { const id = a[1], n = +(a[2] || 1); if (!this.items[id]) return say('Item desconhecido. Ex.: /dar lingote 20'); this.addItem(p, id, n); return say(`+${n} ${this.items[id].name}`); }
-      case 'tp': { const x = +a[1], y = +a[2]; if (!(x >= 0 && y >= 0 && x < WORLD && y < WORLD_H)) return say('Ex.: /tp 1000 1000'); p.x = x + 0.5; p.y = y + 0.5; this.unstick(p); return; }
-      case 'mina': { const e = this.nearestEntrance(p); if (!e) return say('Não há minas por perto.'); p.x = e.x + 0.5; p.y = e.y + 1.5; this.unstick(p); return say(`Entrada de mina em ${e.x}, ${e.y}.`); }
-      case 'lago': { const s = this.world.gen.sea.nearest(p.x, p.y % WORLD, a[1]); if (!s) return say('Não há lagos por perto. Ex.: /lago naufragio, /lago selos, /lago luzes, /lago estatuas'); p.x = s.x + s.w / 2; p.y = s.y + s.h / 2; p.z = p.vz = 0; return say(`${s.kind} no fundo, em ${s.x}, ${s.y}.`); }
+      case 'carro': { const s = this.cars.spot(p.x + Math.cos(p.a) * 3, p.y + Math.sin(p.a) * 3, p.a); if (!s || p.car || layerOf(p.y)) return say('Aqui não há sítio.'); this.cars.make(...s, { f: 60 }); return say('Apareceu um carro.'); }
+      case 'tp': { this.cars.leave(p, true); const x = +a[1], y = +a[2]; if (!(x >= 0 && y >= 0 && x < WORLD && y < WORLD_H)) return say('Ex.: /tp 1000 1000'); p.x = x + 0.5; p.y = y + 0.5; this.unstick(p); return; }
+      case 'mina': { this.cars.leave(p, true); const e = this.nearestEntrance(p); if (!e) return say('Não há minas por perto.'); p.x = e.x + 0.5; p.y = e.y + 1.5; this.unstick(p); return say(`Entrada de mina em ${e.x}, ${e.y}.`); }
+      case 'lago': { this.cars.leave(p, true); const s = this.world.gen.sea.nearest(p.x, p.y % WORLD, a[1]); if (!s) return say('Não há lagos por perto. Ex.: /lago naufragio, /lago selos, /lago luzes, /lago estatuas'); p.x = s.x + s.w / 2; p.y = s.y + s.h / 2; p.z = p.vz = 0; return say(`${s.kind} no fundo, em ${s.x}, ${s.y}.`); }
       case 'tempo': if (!WEATHER[a[1]]) return say('Ex.: /tempo chuva. Tipos: ' + Object.keys(WEATHER).join(', ')); this.weather.set(a[1]); return say(WEATHER[a[1]] + '.');
-      case 'evento': if (!this.events['start_' + a[1]]) return say('Ex.: /evento aviao. Tipos: aviao, mercador, horda, acampamento, meteorito'); return say(this.events.start(a[1]) ? 'Aí vem.' : 'Aqui não há sítio. Tenta noutro lado.');
+      case 'evento': if (!this.events['start_' + a[1]]) return say('Ex.: /evento aviao. Tipos: aviao, mercador, horda, acampamento, meteorito, sobrevivente'); return say(this.events.start(a[1]) ? 'Aí vem.' : 'Aqui não há sítio. Tenta noutro lado.');
       case 'quinta': for (const [id, n] of [['enxada', 1], ['regador', 1], ['sementes_trigo', 10], ['sementes_cenoura', 10], ['sementes_tomate', 10], ['sementes_batata', 10], ['racao', 10], ['vedacao', 30], ['cancela', 2]]) this.addItem(p, id, n); for (const t of Object.keys(LIVESTOCK)) for (let i = 0; i < 2; i++) this.spawnAnimal(t, p.x + 2 + i, p.y + rand() * 3); return say('Material de quinta e animais.');
-      case 'centro': p.x = CENTER + 10.5; p.y = CENTER + 10.5; this.unstick(p); return;
+      case 'centro': this.cars.leave(p, true); p.x = CENTER + 10.5; p.y = CENTER + 10.5; this.unstick(p); return;
       case 'zombie': { const t = a[1] || 'errante'; if (!ZT[t]) return say('Tipos: ' + Object.keys(ZT).join(', ')); for (let i = 0; i < (+a[2] || 1); i++) this.spawnZombie(t, p.x + Math.cos(i) * 8, p.y + Math.sin(i) * 8); return; }
       case 'xp': this.giveXP(p, +a[1] || 500); return;
-      case 'ajuda': return say('Comandos: /noite [n], /dia, /dar item n, /tp x y, /centro, /mina, /lago tipo, /tempo tipo, /evento tipo, /quinta, /zombie tipo n, /xp n, /guardar');
+      case 'cao': case 'sobrevivente': { const s = this.people.beside(p); if (!s) return say('Aqui não há sítio.'); this.people.make(a[0], ...s, { seen: true }); return say(a[0] === 'cao' ? 'Apareceu um cão vadio.' : 'Apareceu um sobrevivente.'); }
+      case 'ajuda': return say('Comandos: /noite [n], /dia, /dar item n, /tp x y, /centro, /mina, /lago tipo, /tempo tipo, /evento tipo, /quinta, /cao, /sobrevivente, /carro, /zombie tipo n, /xp n, /guardar');
       case 'guardar': this.save(); return say('Mundo gravado.');
       default: return say('Comando desconhecido. /ajuda');
     }
@@ -472,8 +479,8 @@ export class Game {
   unequip(p, s) { const it = p.armor[s]; if (!it) return; p.armor[s] = null; this.addItemObj(p, it); p.invDirty = true; }
   chestChanged(k) {
     const m = this.meta.get(k); if (!m) return;
-    for (const q of this.players.values()) if (q.openChest === k) q.send({ t: 'chest', k, slots: m.chest, lock: m.lock || null });
-    const [x, y] = unkey(k); const c = this.world.chunkAt(x, y); if (c) c.modified = true;
+    for (const q of this.players.values()) if (q.openChest === k) q.send({ t: 'chest', k, slots: m.chest, lock: m.lock || null, ...(k.startsWith('carro') ? { title: 'Bagageira' } : {}) });
+    if (k.startsWith('carro')) return; const [x, y] = unkey(k); const c = this.world.chunkAt(x, y); if (c) c.modified = true;
   }
   dropSlot(p, i, all) {
     const it = p.inv[i]; if (!it || p.dead) return;
@@ -551,6 +558,7 @@ export class Game {
   }
   shareXP(x, y, n) { for (const p of this.players.values()) if (!p.dead && Math.hypot(p.x - x, p.y - y) <= 30) this.giveXP(p, n); }
   shout(p) {
+    if (p.car) return this.cars.horn(p);
     const lvl = this.sk(p, 'grito'); if (!lvl) return this.notice(p, 'Precisas da habilidade Grito de Guerra');
     if (p.shoutNight === this.night) return this.notice(p, 'Já usaste o Grito de Guerra esta noite');
     p.shoutNight = this.night;
@@ -561,7 +569,7 @@ export class Game {
 
   // ======================= Interações =======================
   interact(p, ax, ay) {
-    if (p.dead || p.downed) return;
+    if (p.dead || p.downed) return; if (p.car) return void this.cars.leave(p);
     for (const o of this.players.values()) if (o !== p && o.downed && Math.hypot(o.x - p.x, o.y - p.y) < 1.8) return; // a reanimar (E premido)
     // 1. mochila / itens no chão
     let bestDrop = null, bd = 1.7;
@@ -579,9 +587,11 @@ export class Game {
       if (left) { bestDrop.item = left; this.notice(p, 'Inventário cheio'); } else this.drops.delete(bestDrop.id);
       this.dropsDirty = true; this.fx.push({ k: 'snd', s: 'pickup', x: p.x, y: p.y }); return;
     }
+    const who = this.people.at(p, ax, ay); if (who) return this.people.interact(p, who);
+    const car = this.cars.at(p, ax, ay); if (car) return this.cars.interact(p, car);
     const pet = ax != null && (this.farm.animalAt(p, ax, ay) || FEED.has(this.held(p)?.id) && this.farm.animalAt(p)); if (pet) return this.farm.interact(p, pet);
     // 2. bloco apontado (ou o mais perto)
-    let tgt = null;
+    let tgt = null; if (ax != null && this.floors.jump(p, ax, ay)) return;
     if (ax != null) {
       const tx = Math.floor(ax), ty = Math.floor(ay); const o = this.world.getO(tx, ty);
       if (o && OBJECTS[o].interact && Math.hypot(tx + 0.5 - p.x, ty + 0.5 - p.y) < 2.4) tgt = { x: tx, y: ty, o };
@@ -609,8 +619,8 @@ export class Game {
       } else this.toast(p, 'Ponto de renascimento definido');
       return;
     }
-    if (def.passage) return this.usePassage(p, tgt, def);
-    if (def.shop) return this.events.open(p, tgt.x, tgt.y); if (def.crop === 2) return this.farm.harvest(p, tgt.x, tgt.y);
+    if (def.passage) return this.usePassage(p, tgt, def); if (def.stair) return this.floors.use(p, tgt.x, tgt.y);
+    if (def.wreck) return this.cars.repair(p, tgt.x, tgt.y); if (def.shop) return this.events.open(p, tgt.x, tgt.y); if (def.crop === 2) return this.farm.harvest(p, tgt.x, tgt.y);
     if (def.relight) { if (this.count(p, 'madeira') < 1) return this.notice(p, 'Precisas de 1 Madeira para a acender'); this.remove(p, 'madeira', 1); const h = this.world.getH(tgt.x, tgt.y); this.setTile(tgt.x, tgt.y, O.FOGUEIRA, h); if (m) this.meta.set(k, m); this.fx.push({ k: 'snd', s: 'place', x: tgt.x, y: tgt.y }); return; }
     if (def.tablet || def.lamp || def.seal != null || def.push || def.lever) return this.puzzle(p, tgt, def);
     if (def.loot) {
@@ -817,11 +827,11 @@ export class Game {
 
   // ======================= Construção =======================
   place(p, x, y) {
-    if (p.dead || p.downed) return;
+    if (p.dead || p.downed || p.car) return;
     const it = this.held(p); if (!it) return;
-    const d = this.items[it.id]; if (d.kind !== 'place') return;
+    const d = this.items[it.id]; if (d.kind !== 'place') return; if (d.floor) return this.floors.floor(p, x, y);
     if (Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) > PLAYER.placeReach) return;
-    if (!this.canPlace(x, y, d.obj)) return;
+    if (!this.canPlace(x, y, d.obj)) return; if (d.obj === O.ESCADA_CASA && (isUnder(y) || layerOf(y) === 4)) return this.notice(p, isUnder(y) ? 'Aqui não dá para fazer um andar' : 'Não dá para subir mais');
     if (isSea(y) && DRY.has(d.obj)) return this.notice(p, 'Isso não funciona debaixo de água');
     const o = OBJECTS[d.obj];
     let hp = o.hp; const meta = { owner: p.name };
@@ -832,7 +842,7 @@ export class Game {
     if (o.generator) meta.fuel = 0;
     this.consumeHeld(p);
     this.setTile(x, y, d.obj, hp);
-    this.meta.set(key(x, y), meta);
+    this.meta.set(key(x, y), meta); this.floors.placed(x, y, d.obj);
     if (o.purifier) { this.updatePurifiers(); this.checkFinale(x, y, p); }
     if (o.generator || o.powered || o.turret) this.updatePower();
     this.fx.push({ k: 'snd', s: 'place', x, y });
@@ -849,7 +859,7 @@ export class Game {
     return true;
   }
   collect(p, x, y) {
-    if (p.dead || p.downed) return;
+    if (p.dead || p.downed || p.car) return;
     const o = this.world.getO(x, y); const def = OBJECTS[o];
     if (!def.built || Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) > PLAYER.placeReach) return;
     const m = this.meta.get(key(x, y));
@@ -881,6 +891,7 @@ export class Game {
     const inp = p.input;
     const it = this.held(p); const d = it ? this.items[it.id] : null;
     if (d && d.kind === 'place') return; // colocar é feito com 'place' (clique direito ou modo de construção)
+    if (p.car && (!p.car.s || d?.kind !== 'ranged' && d?.kind !== 'throw') && !(d && (d.kind === 'food' || d.kind === 'med'))) return; // ao volante não se dispara
     if (d && (d.kind === 'food' || d.kind === 'med' || d.kind === 'misc' || d.kind === 'book')) { if (p.cd <= 0) { this.useHeld(p, inp.ax, inp.ay); p.cd = 0.5; } return; }
     if (p.cd > 0) return;
     if (d && d.kind === 'rod') { if (p.input.fire && p.rodHeld) return; p.rodHeld = true; return this.useRod(p, d); }
@@ -1032,7 +1043,7 @@ export class Game {
         if (d.bow && rand() < 0.5) this.dropItem(hit.x, hit.y, this.newItem(am, 1));
       } else if (hit.player) this.hurtPlayer(hit.player, d.dmg * 0.5, null);
       else if (d.bow && rand() < 0.6) this.dropItem(hit.x - Math.cos(a) * 0.4, hit.y - Math.sin(a) * 0.4, this.newItem(am, 1));
-      this.fx.push({ k: d.bow ? 'arrow' : 'tracer', x1: ox, y1: oy, x2: hit.x, y2: hit.y });
+      this.fx.push({ k: d.bow ? 'arrow' : 'tracer', x1: ox, y1: oy, x2: hit.x, y2: hit.y - (hit.drop || 0) });
     }
     this.fx.push({ k: 'snd', s: 'shot_' + it.id, x: p.x, y: p.y, shake: d.bow ? 0 : d.pellets ? 0.012 : 0.005 });
     if (d.noise) this.makeNoise(p.x, p.y, d.noise);
@@ -1041,13 +1052,16 @@ export class Game {
   raycast(x, y, a, range, shooter) {
     const dx = Math.cos(a), dy = Math.sin(a); const step = 0.2;
     const ox = Math.floor(x), oy = Math.floor(y); // em cima de um caixote, o próprio caixote não trava a bala
+    const up = isUp(y); let drop = 0;
     for (let t = 0; t < range; t += step) {
-      const px = x + dx * t, py = y + dy * t;
-      if ((Math.floor(px) !== ox || Math.floor(py) !== oy) && this.world.blocked(Math.floor(px), Math.floor(py))) return { x: px, y: py };
-      for (const z of this.queryEnts(px, py, 1.2)) if (Math.hypot(z.x - px, z.y - py) < z.r + 0.08) return { x: px, y: py, ent: z };
+      const px = x + dx * t; let py = y + dy * t;
+      if (up && !drop && t > 0.8 && this.world.getT(Math.floor(px), Math.floor(py)) === T.VAZIO) drop = relY(y, 1) - y; // passou a janela: daqui para a frente conta a rua
+      py += drop; if (drop) this.world.ensure(Math.floor(px / CHUNK), Math.floor(py / CHUNK));
+      if ((Math.floor(px) !== ox || Math.floor(py) !== oy) && this.world.blocked(Math.floor(px), Math.floor(py))) { const wo = OBJECTS[this.world.getO(Math.floor(px), Math.floor(py))]; if (!wo.see && !(drop && wo.low)) return { x: px, y: py, drop }; }
+      for (const z of this.queryEnts(px, py, 1.2)) if (Math.hypot(z.x - px, z.y - py) < z.r + 0.08) return { x: px, y: py, ent: z, drop };
       if (this.opts.friendlyFire && shooter) for (const q of this.players.values()) if (q !== shooter && !q.dead && Math.hypot(q.x - px, q.y - py) < PLAYER.r) return { x: px, y: py, player: q };
     }
-    return { x: x + dx * range, y: y + dy * range };
+    return { x: x + dx * range, y: y + dy * range + drop, drop };
   }
   throwMolotov(p, it, d) {
     p.cd = 0.8;
@@ -1058,7 +1072,7 @@ export class Game {
   }
   makeNoise(x, y, r) {
     if (!isUnder(y)) r *= this.weather.noise; const rr = r * r;
-    for (const z of this.entities.values()) if (z.kind === 'z' && (z.x - x) ** 2 + (z.y - y) ** 2 < rr) { z.aggro = 12; z.nx = x; z.ny = y; }
+    for (const z of this.entities.values()) if (z.kind === 'z' && (z.x - x) ** 2 + (z.y - relY(y, z.y)) ** 2 < rr) { z.aggro = 12; z.nx = x; z.ny = relY(y, z.y); }
   }
 
   // ======================= Dano =======================
@@ -1095,7 +1109,8 @@ export class Game {
     if (p && this.sk(p, 'furia')) p.stamina = Math.min(this.maxStamina(p), p.stamina + 5 * this.sk(p, 'furia'));
   }
   hurtPlayer(p, dmg, src, bite = false) {
-    if (p.dead || p.dodgeT > 0) return;
+    if (p.kind === 'n') return this.people.hurt(p, dmg, src);
+    if (p.dead || p.dodgeT > 0) return; if (p.car && src && this.cars.shield(p, dmg)) return;
     if (p.lying) p.lying = false;
     let red = 0; for (const ar of [...p.armor]) if (ar) { red += this.items[ar.id].red || 0; if (!this.items[ar.id].air && !this.items[ar.id].fins) this.wear(p, ar); } red = Math.min(0.75, red);
     dmg *= (1 - red) * this.D.dmg;
@@ -1119,6 +1134,7 @@ export class Game {
     }
   }
   downOrDie(p) {
+    this.cars.leave(p, true);
     p.hp = 0;
     const others = [...this.players.values()].filter(q => q !== p && !q.dead && !q.downed).length;
     if (others > 0 && !p.downed) {
@@ -1127,7 +1143,7 @@ export class Game {
     } else this.die(p);
   }
   die(p) {
-    if (p.dead) return;
+    if (p.dead) return; this.cars.leave(p, true);
     this.trades.cancel(p, 'A troca foi cancelada.');
     p.dead = true; p.deadT = 4; p.downed = false; p.lying = false; p.hp = 0; this.ev('die');
     const items = [...p.inv.slice(0, p.invSize), ...p.armor].filter(Boolean);
@@ -1156,6 +1172,7 @@ export class Game {
     this.fx.push({ k: 'boom', x, y, r });
     for (const z of this.queryEnts(x, y, r + 1)) { const d = Math.hypot(z.x - x, z.y - y); if (d < r + z.r) this.hurtEnt(z, dmg * (1 - d / (r + 1)), null, (z.x - x) * 3, (z.y - y) * 3); }
     for (const p of this.players.values()) { const d = Math.hypot(p.x - x, p.y - y); if (d < r) this.hurtPlayer(p, dmg * (1 - d / (r + 1)), { x, y, def: { push: 3 } }); }
+    if (tiles) this.people.blast(x, y, r, dmg * 0.7); this.cars.blast(x, y, r, dmg);
     if (tiles) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
       const tx = Math.floor(x) + dx, ty = Math.floor(y) + dy; const o = OBJECTS[this.world.getO(tx, ty)];
       if (o.built && Math.hypot(tx + 0.5 - x, ty + 0.5 - y) < 2) this.damageTile(tx, ty, 200);
@@ -1189,7 +1206,7 @@ export class Game {
   }
   buildHash() {
     this.hash = new Map();
-    for (const e of this.entities.values()) {
+    for (const e of this.entities.values()) { if (e.kind === 'n' || e.kind === 'c') continue; // tiros, golpes e explosões não apanham os amigos
       const k = (Math.floor(e.x / 4)) + ',' + (Math.floor(e.y / 4));
       let l = this.hash.get(k); if (!l) { l = []; this.hash.set(k, l); } l.push(e);
     }
@@ -1205,7 +1222,7 @@ export class Game {
     let best = null, bd = 1e9;
     for (const p of this.players.values()) {
       if (p.dead || (!includeDowned && p.downed)) continue;
-      const d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < bd) { bd = d; best = p; }
+      const ry = relY(p.y, y); let d = (p.x - x) ** 2 + (ry - y) ** 2; if (ry !== p.y) d = (Math.sqrt(d) + 8) ** 2; /* noutro andar conta como mais longe */ if (d < bd) { bd = d; best = p; }
     }
     return best ? { p: best, d: Math.sqrt(bd) } : null;
   }
@@ -1214,8 +1231,9 @@ export class Game {
     const alive = this.alivePlayers();
     for (const p of alive) {
       let f = this.ff.get(p.id); if (!f) { f = { n: new FlowField(), d: null }; this.ff.set(p.id, f); }
-      f.n.build(this.world, p.x, p.y, alive, false);
-      if (hasDig) { if (!f.d) f.d = new FlowField(); f.d.build(this.world, p.x, p.y, alive, true); } else f.d = null;
+      const q = this.floors.anchor(p), src = alive.map(a => this.floors.anchor(a));
+      f.n.build(this.world, q.x, q.y, src, false);
+      if (hasDig) { if (!f.d) f.d = new FlowField(); f.d.build(this.world, q.x, q.y, src, true); } else f.d = null;
     }
   }
   updateZombie(z, dt) {
@@ -1236,7 +1254,7 @@ export class Game {
     if ((z.groanT -= dt) <= 0) { z.groanT = 5 + rand() * 9; this.fx.push({ k: 'snd', s: 'groan_' + z.type, x: z.x, y: z.y }); }
     const np = this.nearestPlayer(z.x, z.y);
     if (!np) return;
-    let target = np.p, dist = np.d;
+    let target = np.p, dist = np.d; const st = this.floors.goal(z, target); if (st && openAir(layerOf(z.y)) && openAir(layerOf(target.y))) { target = st; dist = Math.hypot(st.x - z.x, st.y - z.y); } const al = this.people.near(z, dist); if (al) { target = al.p; dist = al.d; }
     // Armadura da Podridão: os Errantes ignoram-te
     const stealth = target.armor[1] && this.items[target.armor[1].id]?.stealth && z.type === 'errante';
     const detect = 13 * (1 - 0.15 * this.sk(target, 'furtivo')) * (this.phase === 'noite' && !isUnder(ty) ? 1.8 : 1) * (this.weather.k === 'nevoeiro' && !isUnder(ty) ? 0.6 : 1) * (z.march != null ? 0.55 : 1);
@@ -1254,7 +1272,7 @@ export class Game {
       else if (z.wander != null) { mx = Math.cos(z.wander) * 0.4; my = Math.sin(z.wander) * 0.4; }
     } else {
       // Cuspidor: fica à distância e cospe
-      if (def.ranged && dist < 7 && lineOfSight(this.world, z.x, z.y, target.x, target.y, true)) {
+      if (def.ranged && !target.climb && dist < 7 && lineOfSight(this.world, z.x, z.y, target.x, target.y, true)) {
         z.spitT -= dt;
         if (z.spitT <= 0) {
           z.spitT = 2.4; const a = Math.atan2(target.y - z.y, target.x - z.x);
@@ -1269,7 +1287,7 @@ export class Game {
         if (!direct) {
           const f = this.ff.get(target.id);
           const field = def.dig && f?.d ? f.d : f?.n;
-          if (field) next = field.next(tx, ty);
+          if (isUp(ty)) next = this.floors.next(z, target); else if (field) next = field.next(tx, ty);
         }
         if (next) {
           const nobj = OBJECTS[this.world.getO(next.x, next.y)];
@@ -1304,7 +1322,8 @@ export class Game {
       z.a = Math.atan2(vy, vx);
     }
     // ataque ao jogador
-    if (hunting && dist < z.r + PLAYER.r + 0.4 && z.cd <= 0) {
+    if (hunting && dist < z.r + PLAYER.r + (target.car ? 1.65 : 0.4) && z.cd <= 0) {
+      if (target.climb) return this.floors.climb(z, target);
       if (def.explode) { this.killEnt(z, null); return; }
       z.cd = def.boss ? 1.4 : 1.0; z.atk = 1;
       this.hurtPlayer(target, def.dmg * (z.elite ? 1.3 : 1), z, true);
@@ -1406,7 +1425,7 @@ export class Game {
       this.ev('night'); this.stats['nightn:*'] = Math.max(this.stats['nightn:*'] || 0, this.night); this.checkQuests();
       if (this.nightPlan?.blood) for (const p of this.alivePlayers()) { this.addItem(p, 'balas', 5); this.addItem(p, 'ligadura', 1); this.toast(p, 'Recompensa da Lua de Sangue'); }
     }
-    this.nightPlan = null;
+    this.nightPlan = null; if (slept) this.people.slept();
     for (const z of this.entities.values()) if (z.kind === 'z' && z.night && isUnder(z.y)) z.night = false; // debaixo da terra não ardem: ficam a vaguear
     this.rollDaily(true);
     // purificadores gastam combustível
@@ -1487,10 +1506,10 @@ export class Game {
     for (let k = 0; k < 14; k++) {
       const p = who || alive[(rand() * alive.length) | 0];
       const a = rand() * Math.PI * 2, d = r0 + rand() * (r1 - r0);
-      const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d;
+      const x = p.x + Math.cos(a) * d, y = (isUp(p.y) ? p.y % WORLD : p.y) + Math.sin(a) * d;
       const tx = Math.floor(x), ty = Math.floor(y);
       if (this.world.solid(tx, ty) || this.world.getT(tx, ty) === T.AGUA) continue;
-      if (alive.some(q => Math.hypot(q.x - x, q.y - y) < r0 - 1)) continue;
+      if (alive.some(q => Math.hypot(q.x - x, relY(q.y, y) - y) < r0 - 1)) continue;
       if (this.isLit(tx, ty, lit)) continue; // pelo menos ~20 blocos de qualquer luz
       return { x: tx + 0.5, y: ty + 0.5 };
     }
@@ -1628,7 +1647,7 @@ export class Game {
     // chunks ativos
     for (const p of this.players.values()) {
       const pcx = Math.floor(p.x / CHUNK), pcy = Math.floor(p.y / CHUNK);
-      for (let dy = -ACTIVE_CHUNK_RADIUS; dy <= ACTIVE_CHUNK_RADIUS; dy++) for (let dx = -ACTIVE_CHUNK_RADIUS; dx <= ACTIVE_CHUNK_RADIUS; dx++) this.world.ensure(pcx + dx, pcy + dy);
+      for (let dy = -ACTIVE_CHUNK_RADIUS; dy <= ACTIVE_CHUNK_RADIUS; dy++) for (let dx = -ACTIVE_CHUNK_RADIUS; dx <= ACTIVE_CHUNK_RADIUS; dx++) { this.world.ensure(pcx + dx, pcy + dy); if (isUp(p.y)) this.world.ensure(pcx + dx, pcy % CHUNKS + dy); }
     }
     this.buildHash();
     // jogadores
@@ -1640,7 +1659,7 @@ export class Game {
     }
     if (!this.digWorld) { const w = this.world; this.digWorld = { solid: (x, y) => { const o = OBJECTS[w.getO(x, y)]; if (o.built && o.solid && !o.noDig) return false; return w.solid(x, y); }, getO: (x, y) => w.getO(x, y), getT: (x, y) => w.getT(x, y) }; }
     for (const e of [...this.entities.values()]) {
-      if (e.dead) continue;
+      if (e.dead) continue; if (e.kind === 'n') { this.people.tick(e, dt); continue; } if (e.kind === 'c') { this.cars.tick(e, dt); continue; }
       const np = this.nearestPlayer(e.x, e.y); if (e.tame) { if (np && np.d < 60) this.updateAnimal(e, dt); continue; }
       if (!np || np.d > 110) {
         // o chefe não desaparece por alguém se afastar ou descer a uma mina: volta a apanhar o grupo
@@ -1657,7 +1676,7 @@ export class Game {
     this.updateProjectiles(dt);
     this.updateStructures(dt);
     this.spawnAnimals(dt);
-    this.caveSpawns(dt); this.seaSpawns(dt); this.weather.update(dt); this.events.update(dt); this.farm.update(dt); this.farm.spawn(dt);
+    this.caveSpawns(dt); this.seaSpawns(dt); this.weather.update(dt); this.events.update(dt); this.farm.update(dt); this.farm.spawn(dt); this.people.update(dt); this.cars.list();
     this.trades.update();
     this.updateRegrow();
     this.updateRot(dt);
@@ -1692,7 +1711,7 @@ export class Game {
       if (inp.fire) fired = true; // um clique curto num input intermédio também conta
       if (p.lying && (inp.mx || inp.my)) p.lying = false;
       const r = stepPlayer(p, inp, this.world, dt);
-      if (r.ran) ran = true; if (!inp.fire) p.rodHeld = false;
+      if (r.drive) { this.cars.moved(p, r, dt); if (p.dead) return; } if (r.ran) ran = true; if (!inp.fire) p.rodHeld = false;
       if (r.dodged) { p.stamina -= PLAYER.dodgeCost; p.staminaT = 0.6; this.fx.push({ k: 'snd', s: 'dodge', x: p.x, y: p.y }); }
       if (r.jumped) { p.stamina -= PLAYER.jumpCost; p.staminaT = Math.max(p.staminaT || 0, 0.3); this.fx.push({ k: 'snd', s: 'jump', x: p.x, y: p.y }); }
       p.lastSeq = inp.s;
@@ -1749,13 +1768,14 @@ export class Game {
     } else p.reviveT = 0;
     // ataque contínuo
     if (!p.downed && !p.lying && (p.input.fire || fired)) this.playerAttack(p);
-    if (p.openChest) { const [cx, cy] = unkey(p.openChest); if (Math.hypot(cx + 0.5 - p.x, cy + 0.5 - p.y) > 3.5 || !OBJECTS[this.world.getO(cx, cy)].chest) { p.openChest = null; p.send({ t: 'chestClose' }); } }
+    if (p.openChest?.startsWith('carro')) { if (!this.cars.near(p.openChest, p)) { p.openChest = null; p.send({ t: 'chestClose' }); } }
+    else if (p.openChest) { const [cx, cy] = unkey(p.openChest); if (Math.hypot(cx + 0.5 - p.x, cy + 0.5 - p.y) > 3.5 || !OBJECTS[this.world.getO(cx, cy)].chest) { p.openChest = null; p.send({ t: 'chestClose' }); } }
   }
   gcChunks() {
     for (const [k, c] of this.world.chunks) {
       if (c.modified) continue;
       let near = false;
-      for (const p of this.players.values()) if (Math.abs(Math.floor(p.x / CHUNK) - c.cx) <= 6 && Math.abs(Math.floor(p.y / CHUNK) - c.cy) <= 6) { near = true; break; }
+      for (const p of this.players.values()) if (Math.abs(Math.floor(p.x / CHUNK) - c.cx) <= 6 && Math.abs(Math.floor(p.y / CHUNK) % CHUNKS - c.cy % CHUNKS) <= 6) { near = true; break; }
       if (!near) this.world.chunks.delete(k);
     }
   }
@@ -1776,7 +1796,7 @@ export class Game {
       return {
         id: p.id, n: p.name, x: +p.x.toFixed(3), y: +p.y.toFixed(3), a: +p.a.toFixed(2), hp: Math.round(p.hp), c: p.color,
         it: it ? it.id : null, f: (p.downed ? 1 : 0) | (p.dead ? 2 : 0) | (p.lying ? 4 : 0) | (p.dodgeT > 0 ? 8 : 0) | (p.reloadT > 0 ? 16 : 0) | (p.buffT > 0 ? 32 : 0),
-        dt: p.downed ? Math.ceil(p.downedT) : 0, rv: p.reviveT > 0 ? p.reviveT : 0, ...(p.z > 0 ? { z: +p.z.toFixed(2) } : {}), ...(p.fishing ? { fb: [+p.fishing.x.toFixed(2), +p.fishing.y.toFixed(2), p.fishing.bite > 0 ? 1 : 0] } : {}), ...(p.armor[0]?.id === 'mascara' || p.armor[1] && this.items[p.armor[1].id].air ? { dv: (p.armor[0]?.id === 'mascara' ? 1 : 0) | (p.armor[1] && this.items[p.armor[1].id].air ? 2 : 0) } : {}),
+        dt: p.downed ? Math.ceil(p.downedT) : 0, rv: p.reviveT > 0 ? p.reviveT : 0, ...(p.z > 0 ? { z: +p.z.toFixed(2) } : {}), ...(p.car ? { cr: [p.car.id, p.car.s] } : {}), ...(p.fishing ? { fb: [+p.fishing.x.toFixed(2), +p.fishing.y.toFixed(2), p.fishing.bite > 0 ? 1 : 0] } : {}), ...(p.armor[0]?.id === 'mascara' || p.armor[1] && this.items[p.armor[1].id].air ? { dv: (p.armor[0]?.id === 'mascara' ? 1 : 0) | (p.armor[1] && this.items[p.armor[1].id].air ? 2 : 0) } : {}),
       };
     });
     // FX filtrados por distância
@@ -1789,17 +1809,19 @@ export class Game {
       // chunks
       const pcx = Math.floor(p.x / CHUNK), pcy = Math.floor(p.y / CHUNK);
       let sent = 0;
-      for (let r = 0; r <= ACTIVE_CHUNK_RADIUS && sent < 6; r++) for (let dy = -r; dy <= r && sent < 6; dy++) for (let dx = -r; dx <= r && sent < 6; dx++) {
+      const ml = layerOf(p.y), layers = openAir(ml) ? [ml, ...[0, 3, 4].filter(l => l !== ml)] : [ml], by = pcy % CHUNKS;
+      for (const L of layers) for (let r = 0; r <= (L === ml || !L ? ACTIVE_CHUNK_RADIUS : 2) && sent < 6; r++) for (let dy = -r; dy <= r && sent < 6; dy++) for (let dx = -r; dx <= r && sent < 6; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-        const cx = pcx + dx, cy = pcy + dy; if (cx < 0 || cy < 0 || cx >= CHUNKS || cy >= CHUNKS_H) continue;
+        const cx = pcx + dx, cy = by + dy + L * CHUNKS; if (cx < 0 || by + dy < 0 || cx >= CHUNKS || by + dy >= CHUNKS) continue;
         const k = chunkKey(cx, cy); if (p.sentChunks.has(k)) continue;
-        if (cy < CHUNKS && !isUnder(p.y)) p.explored[k >> 3] |= 1 << (k & 7);
-        const c = this.world.ensure(cx, cy); sendBin(p, encodeChunk(c)); p.sentChunks.add(k); sent++;
+        if (!L) p.explored[k >> 3] |= 1 << (k & 7);
+        const c = this.world.ensure(cx, cy); if (L > 2 && !c.up && !(L === ml && r < 2)) { p.sentChunks.add(k); continue; } // andar vazio: não vale a pena enviar
+         sendBin(p, encodeChunk(c)); p.sentChunks.add(k); sent++;
         if (!p.welcomedChunks) p.welcomedChunks = 0; p.welcomedChunks++;
       }
-      for (const k of p.sentChunks) { const cx = k % CHUNKS, cy = (k / CHUNKS) | 0; if (Math.abs(cx - pcx) > ACTIVE_CHUNK_RADIUS + 2 || Math.abs(cy - pcy) > ACTIVE_CHUNK_RADIUS + 2) p.sentChunks.delete(k); }
+      for (const k of p.sentChunks) { const cx = k % CHUNKS, cy = (k / CHUNKS) | 0; if (!layers.includes((cy / CHUNKS) | 0) || Math.abs(cx - pcx) > ACTIVE_CHUNK_RADIUS + 2 || Math.abs(cy % CHUNKS - by) > ACTIVE_CHUNK_RADIUS + 2) p.sentChunks.delete(k); }
       // nas cavernas só fica no mapa o que está mesmo à volta
-      const top = layerOf(p.y) * CHUNKS; if (top && this.tick % 10 === 0) for (let cy = Math.max(top, pcy - 1); cy <= Math.min(top + CHUNKS - 1, pcy + 1); cy++) for (let cx = Math.max(0, pcx - 1); cx <= Math.min(CHUNKS - 1, pcx + 1); cx++) { const k = chunkKey(cx, cy); p.explored[k >> 3] |= 1 << (k & 7); }
+      const top = ml * CHUNKS; if (top && isUnder(p.y) && this.tick % 10 === 0) for (let cy = Math.max(top, pcy - 1); cy <= Math.min(top + CHUNKS - 1, pcy + 1); cy++) for (let cx = Math.max(0, pcx - 1); cx <= Math.min(CHUNKS - 1, pcx + 1); cx++) { const k = chunkKey(cx, cy); p.explored[k >> 3] |= 1 << (k & 7); }
       if (p.mapQ.length) this.sendMap(p, sendBin);
       if (tileList.length) {
         const mine = [];
@@ -1810,11 +1832,12 @@ export class Game {
       const me = {
         x: p.x, y: p.y, ack: p.lastSeq, hp: +p.hp.toFixed(1), hu: +p.hunger.toFixed(1), st: +p.stamina.toFixed(1), in: +p.infection.toFixed(1),
         ms: this.maxStamina(p), dT: +p.dodgeT.toFixed(3), dX: p.dodgeX, dY: p.dodgeY, kx: +p.kx.toFixed(3), ky: +p.ky.toFixed(3), vx: +(p.mvx || 0).toFixed(3), vy: +(p.mvy || 0).toFixed(3), z: +(p.z || 0).toFixed(4), vz: +(p.vz || 0).toFixed(4),
-        ...(isSea(p.y) || p.air < this.airMax(p) ? { o2: +p.air.toFixed(1), om: this.airMax(p) } : {}), ...(p.fins ? { fn: 1 } : {}),
+        ...(isSea(p.y) || p.air < this.airMax(p) ? { o2: +p.air.toFixed(1), om: this.airMax(p) } : {}), ...(p.fins ? { fn: 1 } : {}), ...(p.car ? { cr: p.car } : {}),
         rl: p.reloadT > 0 ? +(1 - p.reloadT / p.reloadTotal).toFixed(2) : 0, vac: p.vaccine, rot: this.world.rot.isRot(Math.floor(p.x), Math.floor(p.y)) ? 1 : 0,
         rv: p.reviveT > 0 ? +(p.reviveT / (4 * (1 - 0.25 * this.sk(p, 'socorrista')))).toFixed(2) : 0, oc: p.openChest,
       };
-      const myFx = fx.filter(f => { const fx0 = f.x ?? f.x1; if (fx0 == null) return true; return Math.hypot(fx0 - p.x, (f.y ?? f.y1) - p.y) < 45; });
+      const myFx = []; for (const f of fx) { const fx0 = f.x ?? f.x1, fy = f.y ?? f.y1; if (fx0 == null) { myFx.push(f); continue; } const ry = relY(fy, p.y); if (Math.hypot(fx0 - p.x, ry - p.y) >= 45) continue; if (ry === fy) { myFx.push(f); continue; }
+        const q = { ...f, lo: levelOf(layerOf(fy)) - levelOf(ml) }, s = ry - fy; for (const n of ['y', 'y1', 'y2']) if (q[n] != null) q[n] += s; myFx.push(q); }
       p.send({ t: 's', tk: this.tick, time, pl: players, me, fx: myFx.length ? myFx : undefined });
       if (p.invDirty) {
         p.invDirty = false;
@@ -1843,9 +1866,9 @@ export class Game {
   }
   encodeEntities(p) {
     const list = [];
-    for (const e of this.entities.values()) if (Math.abs(e.x - p.x) < 40 && Math.abs(e.y - p.y) < 30) list.push(e);
-    const pr = this.projs.filter(e => Math.abs(e.x - p.x) < 40 && Math.abs(e.y - p.y) < 30);
-    const fi = this.fires.filter(e => Math.abs(e.x - p.x) < 40 && Math.abs(e.y - p.y) < 30);
+    for (const e of this.entities.values()) if (!e.ride && Math.abs(e.x - p.x) < 40 && Math.abs(relY(e.y, p.y) - p.y) < 30) list.push(e);
+    const pr = this.projs.filter(e => Math.abs(e.x - p.x) < 40 && Math.abs(relY(e.y, p.y) - p.y) < 30);
+    const fi = this.fires.filter(e => Math.abs(e.x - p.x) < 40 && Math.abs(relY(e.y, p.y) - p.y) < 30);
     const n = list.length + pr.length + fi.length;
     const buf = new ArrayBuffer(8 + n * 16); const dv = new DataView(buf);
     dv.setUint8(0, 1); dv.setUint16(2, n, true); dv.setUint32(4, this.tick, true);
@@ -1856,7 +1879,7 @@ export class Game {
     };
     for (const e of list) {
       const kind = e.kind === 'z' ? e.def.id : e.def.id;
-      const flags = (e.flash > 0 ? 1 : 0) | (e.stun > 0 ? 2 : 0) | (e.elite ? 4 : 0) | (e.atk ? 8 : 0) | (e.burn || e.burnT > 0 ? 16 : 0) | (e.rage ? 32 : 0) | (e.baby > 0 ? 64 : 0) | (e.tame ? 128 : 0) | (e.ready ? 32 : 0);
+      const flags = (e.flash > 0 ? 1 : 0) | (e.stun > 0 ? 2 : 0) | (e.elite ? 4 : 0) | (e.atk ? 8 : 0) | (e.burn || e.burnT > 0 ? 16 : 0) | (e.rage ? 32 : 0) | (e.baby > 0 ? 64 : 0) | (e.tame ? 128 : 0) | (e.ready ? 32 : 0) | (e.dn > 0 ? 64 : 0);
       if (e.burnT > 0) e.burnT -= 0.1;
       put(e.id, kind, e.x, e.y, Math.max(0, Math.min(255, Math.round(e.hp / e.maxHp * 255))), flags, e.a);
     }
@@ -1867,7 +1890,7 @@ export class Game {
   welcome(p) {
     return {
       t: 'welcome', id: p.id, map: Buffer.from(p.explored).toString('base64'), seed: this.world.seed, name: this.opts.name, ver: VERSION, time: this.timeInfo(), rot: this.world.rot.state(),
-      spawn: this.spawn, rec: [...this.unlocked], diff: this.opts.difficulty, ff: this.opts.friendlyFire, hc: this.opts.hardcore, pw: [...this.powered].filter(k => this.holofotes.has(k)), evs: this.events.state().l,
+      spawn: this.spawn, rec: [...this.unlocked], diff: this.opts.difficulty, ff: this.opts.friendlyFire, hc: this.opts.hardcore, pw: [...this.powered].filter(k => this.holofotes.has(k)), evs: this.events.state().l, npcs: this.people.list(),
     };
   }
 
@@ -1881,7 +1904,7 @@ export class Game {
     for (const [k, s] of this.world.saved) chunks[k] = { t: Buffer.from(s.t).toString('base64'), o: Buffer.from(s.o).toString('base64'), h: Buffer.from(s.h.buffer, s.h.byteOffset, s.h.byteLength).toString('base64') };
     const data = {
       version: VERSION, name: this.opts.name, seed: this.world.seed, clock: this.clock, night: this.night, nextId: this.nextId,
-      rot: this.world.rot.state(), victory: this.victory, unlocked: [...this.unlocked], quests: { stats: this.stats, main: this.qMain, daily: this.daily, ach: this.ach }, players: this.savedPlayers, meta: Object.fromEntries(this.meta), regrow: this.regrow.map(r => ({ ...r, t: r.t - this.tick })), weather: this.weather.state(), farm: this.farm.state(), evTiles: this.events.list.filter(e => e.k === 'mercador' || e.k === 'aviao').map(e => [Math.floor(e.x), Math.floor(e.y)]),
+      rot: this.world.rot.state(), victory: this.victory, unlocked: [...this.unlocked], quests: { stats: this.stats, main: this.qMain, daily: this.daily, ach: this.ach }, players: this.savedPlayers, meta: Object.fromEntries(this.meta), regrow: this.regrow.map(r => ({ ...r, t: r.t - this.tick })), weather: this.weather.state(), farm: this.farm.state(), people: this.people.state(), cars: this.cars.state(), evTiles: this.events.list.filter(e => e.k === 'mercador' || e.k === 'aviao').map(e => [Math.floor(e.x), Math.floor(e.y)]),
       drops: [...this.drops.values()].filter(d => d.bp), options: { friendlyFire: this.opts.friendlyFire, hardcore: this.opts.hardcore, password: this.opts.password, difficulty: this.opts.difficulty },
       savedAt: new Date().toISOString(), chunks,
     };
@@ -1926,7 +1949,7 @@ export class Game {
       }
       this.regrow = (d.regrow || []).map(r => ({ ...r, t: Math.max(0, r.t) }));
       for (const dr of d.drops || []) this.drops.set(dr.id, { ...dr, born: 0 });
-      this.weather.load(d.weather); this.farm.load(d.farm); for (const [x, y] of d.evTiles || []) { const o = this.world.getO(x, y); if (o === O.MERCADOR || o === O.CAIXA_AEREA) this.setTile(x, y, 0, 0); }
+      this.weather.load(d.weather); this.farm.load(d.farm); this.people.restore(d.people); this.world.cars = []; this.cars.restore(d.cars); for (const [x, y] of d.evTiles || []) { const o = this.world.getO(x, y); if (o === O.MERCADOR || o === O.CAIXA_AEREA) this.setTile(x, y, 0, 0); }
       this.updatePurifiers();
       this.log(`Mundo carregado: ${this.opts.name} (noite ${this.night})`);
     } catch (e) { this.log('Não foi possível carregar o mundo: ' + e.message); }

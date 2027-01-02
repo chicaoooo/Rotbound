@@ -1,5 +1,5 @@
 // Meteorologia: céu limpo, nublado, chuva, trovoada e nevoeiro. É igual em todo o mapa e decide-se no anfitrião.
-import { O, OBJECTS, isUnder, TERRAIN, T, TICK_RATE } from '../shared/constants.js';
+import { O, OBJECTS, WORLD, isUnder, TERRAIN, T, TICK_RATE } from '../shared/constants.js';
 
 const rand = Math.random;
 // para onde cada tempo costuma passar, e quantos segundos dura
@@ -34,7 +34,7 @@ export class Weather {
     if (g.tick % (TICK_RATE * 3) === 0) for (const k of [...g.lights]) { const [x, y] = k.split(',').map(Number); if (g.world.getO(x, y) === O.FOGUEIRA && rand() < 0.35 && !this.sheltered(x, y)) { const m = g.meta.get(k); g.setTile(x, y, O.FOGUEIRA_APAGADA, g.world.getH(x, y)); if (m) g.meta.set(k, m); g.fx.push({ k: 'snd', s: 'hiss', x, y }); } }
     if (this.k !== 'trovoada' || (this.boltT -= dt) > 0) return;
     this.boltT = 5 + rand() * 11; const L = g.alivePlayers().filter(p => !isUnder(p.y)); if (!L.length) return;
-    const p = L[(rand() * L.length) | 0], a = rand() * 6.283, d = 9 + rand() * 38; this.strike(Math.floor(p.x + Math.cos(a) * d), Math.floor(p.y + Math.sin(a) * d));
+    const p = L[(rand() * L.length) | 0], a = rand() * 6.283, d = 9 + rand() * 38; this.strike(Math.floor(p.x + Math.cos(a) * d), Math.floor(p.y % WORLD + Math.sin(a) * d));
   }
   // o raio procura a árvore mais perto e queima quem lá estiver
   strike(x, y) {

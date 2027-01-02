@@ -1,6 +1,6 @@
 {
   "name": "rotbound",
-  "version": "0.6.0",
+  "version": "0.8.0",
   "description": "Rotbound - Preso à Podridão. Sobrevivência cooperativa em primeira pessoa (1 a 4 jogadores em LAN).",
   "type": "module",
   "main": "electron/main.js",
