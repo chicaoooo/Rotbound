@@ -787,5 +787,26 @@
     "stack": 20,
     "food": 16,
     "inf": -3
-  }
+  },
+  "enxada": {"name": "Enxada", "kind": "hoe", "stack": 1, "dur": 150, "cd": 0.4, "dmg": 10, "desc": "Cava a relva para poderes semear. Também colhe."},
+  "regador": {"name": "Regador", "kind": "can", "stack": 1, "mag": 12, "cd": 0.5, "desc": "Enche-o na água. Cada vez molha 9 blocos."},
+  "trigo": {"name": "Trigo", "kind": "res", "stack": 99, "desc": "Para fazer pão e ração. Os animais seguem quem o tiver na mão."},
+  "cenoura": {"name": "Cenoura", "kind": "food", "stack": 20, "food": 10},
+  "tomate": {"name": "Tomate", "kind": "food", "stack": 20, "food": 9},
+  "batata": {"name": "Batata", "kind": "food", "stack": 20, "food": 5},
+  "sementes_trigo": {"name": "Sementes de trigo", "kind": "seed", "stack": 50, "desc": "Semeia em terra cavada. Só cresce com a terra molhada."},
+  "sementes_cenoura": {"name": "Sementes de cenoura", "kind": "seed", "stack": 50, "desc": "Semeia em terra cavada. Só cresce com a terra molhada."},
+  "sementes_tomate": {"name": "Sementes de tomate", "kind": "seed", "stack": 50, "desc": "Dá tomates várias vezes sem voltares a semear."},
+  "sementes_batata": {"name": "Batata de semente", "kind": "seed", "stack": 50, "desc": "Semeia em terra cavada. Só cresce com a terra molhada."},
+  "racao": {"name": "Ração", "kind": "res", "stack": 50, "desc": "Alimenta e domestica galinhas, ovelhas e vacas."},
+  "ovo": {"name": "Ovo", "kind": "food", "stack": 20, "food": 6},
+  "leite": {"name": "Leite", "kind": "food", "stack": 10, "food": 14, "inf": -3},
+  "la": {"name": "Lã", "kind": "res", "stack": 99},
+  "pao": {"name": "Pão", "kind": "food", "stack": 20, "food": 28},
+  "batata_assada": {"name": "Batata assada", "kind": "food", "stack": 20, "food": 26},
+  "sopa_legumes": {"name": "Sopa de legumes", "kind": "food", "stack": 10, "food": 48, "inf": -5, "regen": 10},
+  "omelete": {"name": "Omelete", "kind": "food", "stack": 10, "food": 36},
+  "bolo": {"name": "Bolo de bagas", "kind": "food", "stack": 10, "food": 60, "regen": 25},
+  "vedacao": {"name": "Vedação", "kind": "place", "stack": 50, "obj": 91},
+  "cancela": {"name": "Cancela", "kind": "place", "stack": 20, "obj": 92}
 }

@@ -1,6 +1,6 @@
 // Todos os menus: principal, mundos, novo mundo, entrar, configurações, ajuda e pausa.
 import { store } from './store.js';
-import { settings, PRESETS, DEFAULTS, ACTIONS, keys, codeLabel } from './settings.js';
+import { settings, PRESETS, DEFAULTS, ACTIONS, TOUCH, keys, codeLabel } from './settings.js';
 import { menuBg } from './menubg.js';
 import { helpHtml } from './hud.js';
 import * as audio from './audio.js';
@@ -37,7 +37,7 @@ const TITLE = '<h1 class="title">Rotbound</h1><p class="sub">De dia preparas-te.
 // ---------- menu principal ----------
 export async function mainMenu(msg) {
   const saves = R ? await R.saves().catch(() => []) : [], last = saves[0], h = ctx.served;
-  const items = R ? [last && ['cont', 'Continuar', `${esc(last.name)}, noite ${last.night}`, 'pri'], ['play', 'Jogar', 'Os teus mundos, a solo ou com amigos', last ? '' : 'pri'], ['join', 'Entrar num jogo', 'Rede local ou internet']] : [h && ['here', `Entrar em ${esc(h.name)}`, `${h.players} de ${h.max} jogadores, noite ${h.night}${h.pass ? ', com palavra-passe' : ''}`, 'pri'], ['join', 'Entrar noutro jogo', 'Para criar mundos usa a app']];
+  const items = R ? [last && ['cont', 'Continuar', `${esc(last.name)}, noite ${last.night}`, 'pri'], ['play', 'Jogar', 'Os teus mundos, a solo ou com amigos', last ? '' : 'pri'], ['join', 'Entrar num jogo', TOUCH ? 'No telemóvel ou PC de um amigo' : 'Rede local ou internet']] : [h && ['here', `Entrar em ${esc(h.name)}`, `${h.players} de ${h.max} jogadores, noite ${h.night}${h.pass ? ', com palavra-passe' : ''}`, 'pri'], ['join', 'Entrar noutro jogo', 'Para criar mundos usa a app']];
   sheet(`${TITLE}<div class="err ${/^Mundo gravado/.test(msg || '') ? 'ok' : ''}" id="err" role="status">${esc(msg || '')}</div>${h?.pass && !R ? '<label class="field"><span>Palavra-passe</span><input id="hpass" type="password"></label>' : ''}${nav([...items, ['cfg', 'Configurações'], ['help', 'Como jogar'], R && ['quit', 'Sair']])}
     <label class="field who"><span>Jogas como</span><input id="pname" type="text" maxlength="16" value="${esc(myName())}"></label>${R ? '<div class="up" id="up"></div>' : ''}`, { home: true });
   $('#pname').oninput = (e) => { const n = e.target.value.trim(); if (n) store.set('name', n); };
@@ -69,12 +69,12 @@ const ago = (iso) => { const s = (Date.now() - new Date(iso)) / 1000; if (!isFin
 
 // ---------- mundos ----------
 const mode = () => store.get('modo', 'solo');
-const openRow = () => `<div class="open"><div class="set"><span>Quem pode entrar</span>${seg('wmode2', mode(), [['solo', 'Só eu'], ['lan', 'Amigos na rede local']])}</div>
-  <div id="lanopt" style="display:${mode() === 'lan' ? 'block' : 'none'}"><div class="set"><span>Jogadores</span>${seg('wmax', store.get('lanmax', 4), [[2, '2'], [3, '3'], [4, '4']])}</div><label class="field"><span>Palavra-passe</span><input id="wpass" type="text" placeholder="Opcional" value="${esc(store.get('lanpass', ''))}"></label></div><p class="note2">Podes abrir o mundo à rede local ou à internet a meio do jogo, no menu de pausa.</p></div>`;
+const openRow = () => `<div class="open"><div class="set"><span>Quem pode entrar</span>${seg('wmode2', mode(), [['solo', 'Só eu'], ['lan', TOUCH ? 'Amigos no mesmo Wi-Fi' : 'Amigos na rede local']])}</div>
+  <div id="lanopt" style="display:${mode() === 'lan' ? 'block' : 'none'}"><div class="set"><span>Jogadores</span>${seg('wmax', store.get('lanmax', 4), [[2, '2'], [3, '3'], [4, '4']])}</div><label class="field"><span>Palavra-passe</span><input id="wpass" type="text" placeholder="Opcional" value="${esc(store.get('lanpass', ''))}"></label></div><p class="note2">${TOUCH ? 'Sem Wi-Fi, um de vocês liga o hotspot e os outros ligam-se a ele. Também podes abrir o mundo a meio do jogo, no menu de pausa.' : 'Podes abrir o mundo à rede local ou à internet a meio do jogo, no menu de pausa.'}</p></div>`;
 const bindOpen = () => { onSeg('wmode2', (v) => { store.set('modo', v); $('#lanopt').style.display = v === 'lan' ? 'block' : 'none'; }); onSeg('wmax', (v) => store.set('lanmax', +v)); $('#wpass').oninput = (e) => store.set('lanpass', e.target.value); };
 async function openWorld(o) {
   const err = $('#err'); if (err) err.textContent = 'A preparar o mundo…'; const lan = mode() === 'lan', pass = lan ? store.get('lanpass', '') : '', r = await R.host({ solo: !lan, password: pass, maxPlayers: lan ? store.get('lanmax', 4) : 1, ...o });
-  if (!r.ok) { if (err) err.textContent = r.error; return; } ctx.connect(`ws://127.0.0.1:${r.port}`, myName(), pass, { host: true, ips: r.ips, port: r.port, solo: !lan });
+  if (!r.ok) { if (err) err.textContent = r.error; return; } ctx.connect(r.url || `ws://127.0.0.1:${r.port}`, myName(), pass, { host: true, ips: r.ips, port: r.port, solo: !lan });
 }
 async function worldsMenu() {
   const saves = await R.saves(); if (!saves.length) return newWorldMenu(() => mainMenu());
@@ -91,11 +91,11 @@ function newWorldMenu(back) {
     <figure><canvas id="wmap" width="240" height="240"></canvas><figcaption>Ponto branco: início. Círculo verde: cratera da Podridão.</figcaption></figure></div>${openRow()}<div class="err" id="err" role="status"></div><div class="actions"><button class="btn pri big" id="go">Criar e jogar</button></div>`, { wide: true, back });
   bindOpen(); let t = 0; const draw = () => { clearTimeout(t); t = setTimeout(() => { const c = $('#wmap'); if (c) preview(c, $('#wseed').value.trim() || '0', true); }, 100); }; draw();
   $('#wseed').oninput = draw; $('#dice').onclick = () => { $('#wseed').value = rnd(); draw(); }; onSeg('wdiff', (v) => { diff = v; store.set('lastdiff', v); $('#dd').textContent = DIFFS.find(d => d[0] === v)[2]; }); $('#whc').onchange = (e) => { hc = e.target.checked; };
-  $('#wname').focus(); $('#wname').select(); $('#go').onclick = () => openWorld({ file: null, name: $('#wname').value.trim() || 'Mundo', seed: $('#wseed').value.trim() || rnd(), difficulty: diff, hardcore: hc, friendlyFire: $('#wff').checked });
+  if (!TOUCH) { $('#wname').focus(); $('#wname').select(); } $('#go').onclick = () => openWorld({ file: null, name: $('#wname').value.trim() || 'Mundo', seed: $('#wseed').value.trim() || rnd(), difficulty: diff, hardcore: hc, friendlyFire: $('#wff').checked });
 }
 function joinMenu() {
   sheet(`<h2>Entrar num jogo</h2>${R ? '<div class="lbl">Jogos na rede local</div><div class="lanlist" id="lan"><p>A procurar…</p></div>' : ''}<label class="field"><span>Endereço</span><input id="ip" type="text" placeholder="192.168.1.20" value="${esc(store.get('lastip', ''))}"></label><label class="field"><span>Palavra-passe</span><input id="pass" type="password" placeholder="Se tiver"></label>
-    <p class="note2">O anfitrião vê o endereço no menu de pausa, em Convidar amigos. Na primeira vez, o Windows pode pedir autorização à firewall: aceita para redes privadas.</p><div class="err" id="err" role="status"></div><div class="actions"><button class="btn pri big" id="go">Entrar</button></div>`, { back: () => mainMenu() });
+    <p class="note2">O anfitrião vê o endereço no menu de pausa, em Convidar amigos. ${TOUCH ? 'Têm de estar todos no mesmo Wi-Fi, ou ligados ao hotspot de um de vocês.' : 'Na primeira vez, o Windows pode pedir autorização à firewall: aceita para redes privadas.'}</p><div class="err" id="err" role="status"></div><div class="actions"><button class="btn pri big" id="go">Entrar</button></div>`, { back: () => mainMenu() });
   $('#go').onclick = () => { let ip = $('#ip').value.trim(); if (!ip) { $('#err').textContent = 'Escreve o endereço do anfitrião ou escolhe um jogo da lista.'; return; } store.set('lastip', ip); if (!/:\d+$/.test(ip)) ip += ':' + PORT; ctx.connect(`ws://${ip}`, myName(), $('#pass').value); };
   $('#pass').onkeydown = $('#ip').onkeydown = (e) => { if (e.key === 'Enter') $('#go').click(); };
   if (R) { const tick = async () => { const l = await R.lan(), b = $('#lan'); if (!b) return clearInterval(t); b.innerHTML = l.length ? l.map(g => `<button data-ip="${esc(g.ip)}:${g.port}"><b>${esc(g.name)}</b><span>${esc(g.host)}, noite ${g.night}${g.pass ? ', com palavra-passe' : ''}</span><em>${g.players}/${g.max}</em></button>`).join('') : '<p>Ainda não apareceu nenhum. Podes escrever o endereço.</p>'; $$('button', b).forEach(d => { d.classList.toggle('on', d.dataset.ip === $('#ip').value); d.onclick = () => { $('#ip').value = d.dataset.ip; $$('button', b).forEach(x => x.classList.toggle('on', x === d)); }; }); }; const t = setInterval(tick, 1000); tick(); }
@@ -110,6 +110,10 @@ const CFG = {
   som: ['Som e voz', [['vol', 'Efeitos', 'x', 0, 1, 0.05, pct], ['musica', 'Música', 'x', 0, 1, 0.05, pct], ['voz', 'Chat de voz', 'v', [['ptt', 'Premir para falar'], ['open', 'Sempre ligado'], ['off', 'Desligado']]], ['vozvol', 'Volume das vozes', 'x', 0, 2, 0.05, pct]]],
   teclas: ['Teclas', []],
 };
+if (TOUCH) { // no telemóvel não há rato, teclado nem janela
+  const no = new Set(['roda', 'cheio', 'voz']); for (const c of Object.values(CFG)) c[1] = c[1].filter(r => !no.has(r[0])); delete CFG.teclas;
+  CFG.jogo[1][0][1] = 'Sensibilidade ao olhar'; CFG.jogo[1][1][1] = 'Inverter o olhar na vertical'; CFG.som[0] = 'Som';
+}
 const SND = { vol: [() => audio.volume, (v) => { audio.setVolume(v); store.set('vol', v); }], musica: [() => audio.musicVol, (v) => { audio.setMusic(v); store.set('musica', v); }], vozvol: [() => store.get('vozvol', 1), (v) => { const G = ctx.game(); if (G) G.voice.setVol(v); else store.set('vozvol', v); }] };
 function cfgHtml() {
   const rows = CFG[cfgTab][1].map(([k, n, t, a, b, c, f]) => { const sub = typeof b === 'string' ? `<small>${b}</small>` : '';
@@ -138,8 +142,8 @@ export function pauseMenu(page = 'main') {
   if (page === 'help') return wrap(`<h2>Como jogar</h2><div class="scroll">${helpHtml()}</div>`, home, true);
   if (page === 'invite') {
     const ips = G.ips.length ? G.ips.map(i => `${i}:${G.port}`).join('<br>') : 'Sem rede local';
-    wrap(`<h2>Convidar amigos</h2><div class="scroll"><section><h3>Na rede local</h3>${!G.host?.solo ? `<p>Os amigos entram com este endereço, ou no navegador com http:// antes.</p><div class="ipbox">${ips}</div>` : `<div class="set"><span>Jogadores</span>${seg('lmax', 4, [[2, '2'], [3, '3'], [4, '4']])}</div><label class="field"><span>Palavra-passe</span><input id="lpass" type="text" placeholder="Opcional"></label><button class="btn pri" id="lopen">Abrir à rede local</button><div class="err" id="lerr" role="status"></div>`}</section>
-      ${canInvite ? `<section><h3>Pela internet</h3>${G.netAddr ? `<p>Envia este endereço e a palavra-passe. Entram em «Entrar num jogo».</p><div class="ipbox">${esc(G.netAddr)}</div>` : `<p>O mundo continua no teu computador e fecha quando saíres.</p><label class="field"><span>Palavra-passe</span><input id="npass" type="text" placeholder="4 letras ou mais"></label><button class="btn pri" id="nopen">Abrir à internet</button><div class="err" id="nerr" role="status"></div>`}</section>` : ''}</div>`, home);
+    wrap(`<h2>Convidar amigos</h2><div class="scroll"><section><h3>Na rede local</h3>${!G.host?.solo ? `<p>${TOUCH ? 'O mundo aparece sozinho em «Entrar num jogo» nos telemóveis que estejam no mesmo Wi-Fi ou no hotspot. Se não aparecer, escrevam este endereço. Mantém o jogo aberto neste telemóvel.' : 'Os amigos entram com este endereço, ou no navegador com http:// antes.'}</p><div class="ipbox">${ips}</div>` : `<div class="set"><span>Jogadores</span>${seg('lmax', 4, [[2, '2'], [3, '3'], [4, '4']])}</div><label class="field"><span>Palavra-passe</span><input id="lpass" type="text" placeholder="Opcional"></label><button class="btn pri" id="lopen">Abrir à rede local</button><div class="err" id="lerr" role="status"></div>`}</section>
+      ${canInvite && !TOUCH ? `<section><h3>Pela internet</h3>${G.netAddr ? `<p>Envia este endereço e a palavra-passe. Entram em «Entrar num jogo».</p><div class="ipbox">${esc(G.netAddr)}</div>` : `<p>O mundo continua no teu computador e fecha quando saíres.</p><label class="field"><span>Palavra-passe</span><input id="npass" type="text" placeholder="4 letras ou mais"></label><button class="btn pri" id="nopen">Abrir à internet</button><div class="err" id="nerr" role="status"></div>`}</section>` : ''}</div>`, home);
     let max = 4; if ($('#lopen')) { onSeg('lmax', (v) => { max = +v; }); $('#lopen').onclick = async () => { $('#lerr').textContent = 'A abrir…'; const r = await R.openLan({ password: $('#lpass').value, maxPlayers: max }); if (!r.ok) { $('#lerr').textContent = r.error; return; } G.ips = r.ips; G.port = r.port; G.host.solo = false; pauseMenu('invite'); }; }
     if ($('#nopen')) $('#nopen').onclick = async () => {
       const err = $('#nerr'), b = $('#nopen'); err.textContent = 'A falar com o router…'; b.disabled = true; const r = await R.openNet({ password: $('#npass').value }); b.disabled = false; if (ctx.game() !== G) return; if (r.ips) { G.ips = r.ips; G.port = r.port; G.host.solo = false; }
@@ -147,7 +151,7 @@ export function pauseMenu(page = 'main') {
       const msg = r.error + (!r.lan ? '' : r.cgnat ? ' Podem jogar com uma rede virtual como o Radmin VPN ou o Tailscale: o mundo já está aberto para elas.' : ` Podes abrir à mão no router a porta TCP ${r.port} para ${r.ips[0] || 'este computador'}, ou usar o Radmin VPN ou o Tailscale: o mundo já está aberto para isso.`); if (document.body.contains(err)) err.textContent = msg; else G.hud.notice(r.error, 'warn');
     }; return;
   }
-  wrap(`<h2>Pausa</h2><p class="note2">${esc(G.worldName)}, seed ${G.seed}. O mundo continua a correr.</p>${nav([['res', 'Continuar', '', 'pri'], canInvite && ['inv', 'Convidar amigos', G.host.solo ? 'Abrir à rede local ou à internet' : 'Ver o endereço'], ['cfg', 'Configurações'], ['help', 'Como jogar'], ['leave', G.host ? 'Gravar e sair' : 'Sair para o menu']])}`);
+  wrap(`<h2>Pausa</h2><p class="note2">${esc(G.worldName)}, seed ${G.seed}. ${G.host?.solo && TOUCH ? 'O jogo está parado.' : 'O mundo continua a correr.'}</p>${nav([['res', 'Continuar', '', 'pri'], canInvite && ['inv', 'Convidar amigos', G.host.solo ? TOUCH ? 'Abrir o mundo a outros telemóveis' : 'Abrir à rede local ou à internet' : 'Ver o endereço'], ['cfg', 'Configurações'], ['help', 'Como jogar'], ['leave', G.host ? 'Gravar e sair' : 'Sair para o menu']])}`);
   $('#res', p).onclick = () => ctx.resume(); if (canInvite) $('#inv', p).onclick = () => pauseMenu('invite'); $('#cfg', p).onclick = () => pauseMenu('cfg'); $('#help', p).onclick = () => pauseMenu('help'); $('#leave', p).onclick = () => ctx.endGame();
 }
 export const pauseKey = () => { const G = ctx.game(); if (capturing) return true; if (G._page && G._page !== 'main') { pauseMenu('main'); return true; } return false; };

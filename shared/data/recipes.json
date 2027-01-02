@@ -72,5 +72,17 @@
   {"id": "grelhar_lucio", "st": "fogueira", "out": "peixe_grelhado", "n": 2, "in": {"peixe_lucio": 1}},
   {"id": "enguia_fumada", "st": "fogueira", "out": "enguia_fumada", "n": 1, "in": {"peixe_enguia": 1, "madeira": 1}},
   {"id": "caldeirada", "st": "fogueira", "out": "caldeirada", "n": 1, "in": {"peixe_grelhado": 2, "alga": 1, "erva": 1}},
-  {"id": "salada_algas", "st": "fogueira", "out": "salada_algas", "n": 1, "in": {"alga": 4}}
+  {"id": "salada_algas", "st": "fogueira", "out": "salada_algas", "n": 1, "in": {"alga": 4}},
+  {"id": "enxada", "st": "maos", "out": "enxada", "n": 1, "in": {"madeira": 4, "pedra": 2, "corda": 1}},
+  {"id": "vedacao", "st": "maos", "out": "vedacao", "n": 4, "in": {"madeira": 3}},
+  {"id": "cancela", "st": "maos", "out": "cancela", "n": 1, "in": {"madeira": 4, "corda": 1}},
+  {"id": "racao", "st": "maos", "out": "racao", "n": 3, "in": {"trigo": 2, "bagas": 1}},
+  {"id": "regador", "st": "bancada", "out": "regador", "n": 1, "in": {"sucata": 4}, "base": true},
+  {"id": "pao", "st": "fogueira", "out": "pao", "n": 1, "in": {"trigo": 3}},
+  {"id": "batata_assada", "st": "fogueira", "out": "batata_assada", "n": 1, "in": {"batata": 2}},
+  {"id": "sopa_legumes", "st": "fogueira", "out": "sopa_legumes", "n": 1, "in": {"cenoura": 2, "batata": 1, "tomate": 1}},
+  {"id": "omelete", "st": "fogueira", "out": "omelete", "n": 1, "in": {"ovo": 2, "tomate": 1}},
+  {"id": "bolo", "st": "fogueira", "out": "bolo", "n": 1, "in": {"trigo": 3, "ovo": 2, "leite": 1, "bagas": 4}},
+  {"id": "tecido_la", "st": "bancada", "out": "tecido", "n": 3, "in": {"la": 2}, "base": true},
+  {"id": "semente_batata", "st": "maos", "out": "sementes_batata", "n": 2, "in": {"batata": 1}}
 ]

@@ -139,6 +139,24 @@ export const doorMold = (metal, open) => M((m) => {
 const fencePost = M((m) => { m.box(0, -0.2, 0, 0.13, 1.3, 0.13, WOOD); });
 const fenceRail = M((m) => { m.box(0, 0.35, 0.25, 0.05, 0.12, 0.5, mul(WOOD, 0.9)); m.box(0, 0.78, 0.25, 0.05, 0.12, 0.5, WOOD); }); // de 0 a +z
 export const FENCE = { post: fencePost, rail: fenceRail };
+export const FENCES = new Set([O.CERCA, O.VEDACAO, O.CANCELA, O.CANCELA_ABERTA]);
+const gateMold = (open) => M((m) => { for (const a of [-1, 1]) m.box(a * 0.45, -0.1, 0, 0.12, 1.25, 0.12, WOOD2); const x = open ? -0.4 : 0, z = open ? 0.4 : 0, ry = open ? Math.PI / 2 : 0; for (const y of [0.25, 0.55, 0.85]) m.box(x, y, z, 0.78, 0.1, 0.06, WOOD, { ry }); if (open) m.box(x, 0.5, z, 0.07, 0.12, 0.9, WOOD, { rx: 0.5 }); else { m.box(0, 0.5, 0, 0.9, 0.1, 0.05, mul(WOOD, 0.85), { rz: 0.72 }); m.box(0.34, 0.72, 0.06, 0.08, 0.08, 0.06, 0x404448); } });
+const deadFire = M((m, r) => { for (let i = 0; i < 9; i++) { const a = i / 9 * 6.28; m.rock(Math.cos(a) * 0.4, -0.02, Math.sin(a) * 0.4, 0.11, 0.17, 0.11, i, 0x6a6a70); } for (let i = 0; i < 5; i++) m.box(0, 0.06, 0, 0.08, 0.09, 0.6, 0x241c18, { ry: i * 1.26, rx: 0.3 }); m.box(0, 0, 0, 0.5, 0.04, 0.5, 0x3a3836, { ry: 0.6 }); });
+// cultivos: fase 0 rebento, 1 a crescer, 2 maduro. Quatro pés por bloco, em regos.
+const plants = (f) => (st, seed) => M((m, r) => { for (const x of [-0.25, 0.25]) for (const z of [-0.25, 0.25]) f(m, x + (r() - 0.5) * 0.1, z + (r() - 0.5) * 0.1, st, r); }, seed);
+const leaf = (m, x, y, z, a, l, w, c, up = 0.5) => { const X = Math.cos(a), Z = Math.sin(a), t = [x + X * l, y + l * up, z + Z * l]; m.tri([x - Z * w, y, z + X * w], [x + Z * w, y, z - X * w], t, c, { sway: 0.1, up: 1 }); m.tri([x + Z * w, y, z - X * w], [x - Z * w, y, z + X * w], t, mul(c, 0.85), { sway: 0.1, up: 1 }); };
+const wheat = plants((m, x, z, st, r) => { const n = st ? 7 : 4, h = [0.2, 0.6, 0.95][st], c = [0x7cae48, 0x86ac48, 0xd6ae48][st]; for (let i = 0; i < n; i++) { const a = r() * 6.28, q = r() * 0.14, X = x + Math.cos(a) * q, Z = z + Math.sin(a) * q, H = h * (0.8 + r() * 0.35); leaf(m, X, 0, Z, a, 0.1, 0.03, c, H / 0.1); if (st === 2) m.cone(X + Math.cos(a) * 0.1, H - 0.1, Z + Math.sin(a) * 0.1, 0.035, 0.012, 0.24, 4, 0xe8c45c, { sway: 0.1 }); } });
+const carrot = plants((m, x, z, st, r) => { const n = [3, 7, 9][st], l = [0.12, 0.26, 0.34][st]; for (let i = 0; i < n; i++) leaf(m, x, 0.03, z, i / n * 6.28 + r(), l * (0.7 + r() * 0.5), 0.035, [0x6cae44, 0x4f9a3c, 0x478e38][st], 1.1); if (st === 2) m.cone(x, -0.02, z, 0.07, 0.055, 0.12, 6, 0xe87828); });
+const tomato = plants((m, x, z, st, r) => { if (!st) { for (let i = 0; i < 4; i++) leaf(m, x, 0.02, z, i * 1.57, 0.14, 0.05, 0x5c9c3c, 0.9); return; } const h = st === 1 ? 0.55 : 0.85; m.box(x, 0, z, 0.03, h + 0.15, 0.03, WOOD); for (let i = 0; i < 9; i++) leaf(m, x, 0.1 + i / 9 * h, z, i * 2.4, 0.2 + r() * 0.08, 0.07, i % 2 ? 0x3f7c30 : 0x4c8c38, 0.4); if (st === 2) for (let i = 0; i < 4; i++) { const a = i * 1.7 + r(); m.rock(x + Math.cos(a) * 0.12, 0.22 + i * 0.15, z + Math.sin(a) * 0.12, 0.06, 0.11, 0.06, i, 0xd8362a); } });
+const potato = plants((m, x, z, st, r) => { const n = [4, 8, 10][st]; for (let i = 0; i < n; i++) leaf(m, x, 0.02 + (i % 3) * 0.08 * st, z, i / n * 6.28 + r(), [0.12, 0.22, 0.28][st], 0.07, [0x6a9c48, 0x467c38, 0x5c8a3a][st], 0.55); if (st === 2) { m.rock(x + 0.1, -0.02, z + 0.06, 0.08, 0.1, 0.06, 3, 0xb89058); m.cone(x, 0.3, z, 0.05, 0.02, 0.05, 5, 0xe8e0f4); } });
+// mercador: uma pessoa de capa atrás de uma banca com toldo
+const merchant = M((m, r) => {
+  m.box(0, 0, 0.24, 0.96, 0.78, 0.44, 0x6e4a2a); m.box(0, 0.78, 0.24, 1.04, 0.06, 0.52, 0x8e6438); for (const a of [-1, 1]) m.box(a * 0.48, 0, 0.46, 0.05, 2.1, 0.05, WOOD2); for (const a of [-1, 1]) m.box(a * 0.48, 0, -0.44, 0.05, 2.3, 0.05, WOOD2);
+  for (let i = 0; i < 6; i++) m.box(-0.45 + i * 0.18, 2.16, 0.02, 0.18, 0.05, 1.12, i % 2 ? 0xe8dcc0 : 0xa83a30, { rx: 0.2 });
+  m.box(-0.12, 0, -0.18, 0.15, 0.8, 0.17, 0x38322c); m.box(0.12, 0, -0.18, 0.15, 0.8, 0.17, 0x38322c); m.box(0, 0.78, -0.18, 0.46, 0.64, 0.28, 0x54683c); for (const a of [-1, 1]) m.box(a * 0.28, 0.86, -0.06, 0.12, 0.5, 0.14, 0x4a5c36, { rx: -0.6 }); m.box(0, 1.44, -0.18, 0.28, 0.28, 0.28, 0xd8a888); m.box(0, 1.66, -0.18, 0.5, 0.04, 0.5, 0x5a4028); m.box(0, 1.68, -0.18, 0.3, 0.14, 0.3, 0x6a4c30); for (const a of [-1, 1]) m.box(a * 0.07, 1.57, -0.035, 0.04, 0.04, 0.01, 0x201810); m.box(0, 1.46, -0.03, 0.2, 0.08, 0.03, 0x8a8278);
+  m.box(-0.3, 0.84, 0.24, 0.2, 0.16, 0.2, 0x9a7448); m.cone(0, 0.84, 0.3, 0.07, 0.05, 0.2, 7, 0x3a7a5a); m.box(0.26, 0.84, 0.22, 0.26, 0.07, 0.18, 0x8a3030); m.box(0.28, 0.91, 0.22, 0.24, 0.06, 0.17, 0x2e5a72); m.box(0.48, 1.7, 0.5, 0.12, 0.18, 0.12, 0xffc860, { glow: 1.8 });
+});
+const airCrate = M((m) => { m.box(0, 0, 0, 0.94, 0.9, 0.94, 0x6a7448); for (const s of [-1, 1]) { m.box(s * 0.3, -0.01, 0, 0.08, 0.93, 0.98, 0x3a3f2a); m.box(0, 0.36, s * 0.475, 0.4, 0.14, 0.02, 0xe8e0c8); m.box(0, 0.24, s * 0.478, 0.14, 0.38, 0.02, 0xc03828); m.box(s * 0.478, 0.24, 0, 0.02, 0.38, 0.14, 0xc03828); } m.box(0.1, 0.9, 0, 0.9, 0.05, 1.5, 0xe4dcc4, { rz: 0.08, ry: 0.3 }); m.box(0.62, 0, 0.3, 0.7, 0.05, 1.2, 0xd88838, { ry: 0.5 }); m.box(-0.3, 0.9, 0.3, 0.12, 0.16, 0.12, 0xff5030, { glow: 2 }); });
 
 export const DECO = {
   grass: [blades(7, 0.42, 0.1, 0.3, [0x5d8a3c, 0x4b7a32, 0x6f9a48], 61, 0.03), blades(7, 0.42, 0.1, 0.26, [0x3e6a2c, 0x4a7636], 62, 0.03)],
@@ -181,7 +199,9 @@ export const MOLDS = {
   [O.TORRE]: [M((m) => { m.box(0, 0, 0, 0.8, 0.14, 0.8, STEEL); m.cone(0, 0.14, 0, 0.2, 0.15, 0.75, 8, IRON); m.box(0, 0.85, 0, 0.5, 0.36, 0.5, STEEL, { top: IRON }); for (const s of [-0.1, 0.1]) m.box(s, 0.98, -0.5, 0.08, 0.08, 0.6, 0x26292c); m.box(0.18, 1.1, -0.26, 0.07, 0.07, 0.02, 0xff4030, { glow: 1.5 }); })],
   [O.HOLOFOTE]: [M((m) => { m.box(0, 0, 0, 0.7, 0.1, 0.7, STEEL); m.cone(0, 0.1, 0, 0.07, 0.05, 1.9, 6, IRON); m.box(0, 1.95, 0, 0.62, 0.42, 0.2, STEEL); for (const s of [-1, 1]) m.box(0, 2, s * 0.105, 0.5, 0.32, 0.01, 0xfff4cc, { glow: 0.9 }); })],
   [O.GERADOR]: [machine(0xc09a28, 0, (m) => { for (const s of [-1, 1]) for (let i = 0; i < 4; i++) m.box(-0.2, 0.3 + i * 0.13, s * 0.455, 0.36, 0.06, 0.01, 0x2a2a2a); m.box(0.2, 0.5, 0.455, 0.26, 0.26, 0.01, 0x3a444a); m.cone(0.25, 0.96, -0.2, 0.06, 0.06, 0.3, 6, 0x3a3a3a); })],
-  [O.TOCHA]: [torch()], [O.FOGUEIRA]: [fire()],
+  [O.TOCHA]: [torch()], [O.FOGUEIRA]: [fire()], [O.FOGUEIRA_APAGADA]: [deadFire], [O.MERCADOR]: [merchant], [O.CAIXA_AEREA]: [airCrate],
+  ...Object.fromEntries([wheat, carrot, tomato, potato].flatMap((f, i) => [0, 1, 2].map(j => [O.TRIGO_1 + i * 3 + j, [f(j, 60 + i * 9 + j), f(j, 63 + i * 9 + j), f(j, 66 + i * 9 + j)]]))),
+  [O.VEDACAO]: [fencePost], [O.CANCELA]: [gateMold(false)], [O.CANCELA_ABERTA]: [gateMold(true)],
   [O.BANCADA]: [table(WOOD, (m) => { m.box(0, 0.42, 0, 0.84, 0.06, 0.84, mul(WOOD, 0.7)); m.box(0.16, 0.86, 0.1, 0.46, 0.03, 0.12, IRON, { ry: 0.5 }); m.box(-0.26, 0.86, -0.2, 0.3, 0.1, 0.2, 0x8c4030); m.box(0, 0.86, -0.46, 0.96, 0.62, 0.06, mul(WOOD, 0.85)); m.box(-0.2, 1.1, -0.42, 0.06, 0.28, 0.03, IRON); m.box(0.16, 1.15, -0.42, 0.28, 0.07, 0.03, STEEL); })],
   [O.FORJA]: [M((m, r) => { for (let j = 0; j < 4; j++) for (let i = 0; i < 2; i++) for (const s of [-1, 1]) { m.box((i - 0.5) * 0.47, j * 0.26, s * 0.3, 0.45, 0.25, 0.34, mul(0x77706c, 0.8 + r() * 0.35)); } m.box(0, 0.16, 0, 0.5, 0.42, 1, 0x1a1210); for (const s of [-1, 1]) m.box(0, 0.2, s * 0.502, 0.4, 0.28, 0.01, 0xff6a1c, { glow: 2.2 }); m.box(0, 1.04, 0, 0.96, 0.1, 0.96, 0x8a8480); m.cone(0, 1.14, 0, 0.32, 0.2, 1, 6, 0x6a6460, { vary: 0.2 }); })],
   [O.BANCADA_ARMAS]: [table(0x5b6a48, (m) => { m.box(0, 0, 0, 0.8, 0.5, 0.7, 0x48563a); m.box(0, 0.86, 0.05, 0.7, 0.06, 0.1, 0x24282a); m.box(0.2, 0.86, 0.14, 0.1, 0.05, 0.2, WOOD2); m.box(-0.3, 0.86, -0.25, 0.22, 0.18, 0.22, 0x8a7a3a); m.box(0, 0.86, -0.46, 0.96, 0.75, 0.05, 0x48563a); for (let i = 0; i < 3; i++) m.box(0, 1 + i * 0.2, -0.42, 0.6 - i * 0.12, 0.06, 0.04, 0x24282a); })],
@@ -204,7 +224,7 @@ export const MOLDS = {
 };
 // objetos que ficam encostados à parede mais próxima (em vez de rodados ao acaso)
 export const AGAINST_WALL = new Set([O.ESTANTE, O.ARMARIO_MED, O.CAMA_VELHA, O.BANCADA, O.BANCADA_ARMAS, O.LABORATORIO, O.CAMA, O.BAU, O.FORJA]);
-export const FREE_TURN = new Set([O.ARVORE, O.ARVORE_MORTA, O.ARBUSTO, O.ARBUSTO_BAGAS, O.ARBUSTO_VAZIO, O.ERVA_ALTA, O.ERVAS_MED, O.PEDRAS, O.ROCHA, O.CARVAO, O.FERRO, O.ENXOFRE, O.CRISTAL, O.COGUMELO, O.FOGUEIRA, O.ALGAS, O.CORAL, O.OSTRA, O.BOLHAS]);
+export const FREE_TURN = new Set([O.ARVORE, O.ARVORE_MORTA, O.ARBUSTO, O.ARBUSTO_BAGAS, O.ARBUSTO_VAZIO, O.ERVA_ALTA, O.ERVAS_MED, O.PEDRAS, O.ROCHA, O.CARVAO, O.FERRO, O.ENXOFRE, O.CRISTAL, O.COGUMELO, O.FOGUEIRA, O.FOGUEIRA_APAGADA, O.ALGAS, O.CORAL, O.OSTRA, O.BOLHAS]);
 
 // blocos inteiros: [cor, altura, estilo]
 export const BLOCKS = {
@@ -220,6 +240,7 @@ for (const k of Object.keys(BLOCKS)) AIM[k] = [WALL_H, 0.5];
 for (const k of DOORS) AIM[k] = [WALL_H, 0.5];
 Object.assign(AIM, {
   [O.ARVORE]: [2.6, 0.3], [O.ARVORE_MORTA]: [2.6, 0.28], [O.ERVA_ALTA]: [0.75, 0.4], [O.PEDRAS]: [0.25, 0.4], [O.ERVAS_MED]: [0.45, 0.35], [O.ARBUSTO]: [0.5, 0.45], [O.ARBUSTO_BAGAS]: [0.55, 0.45], [O.ARBUSTO_VAZIO]: [0.5, 0.45],
+  ...Object.fromEntries([0, 1, 2, 3].flatMap(i => [[O.TRIGO_1 + i * 3, [0.25, 0.42]], [O.TRIGO_1 + i * 3 + 1, [0.5, 0.44]], [O.TRIGO_1 + i * 3 + 2, [i === 1 || i === 3 ? 0.4 : 0.9, 0.46]]])), [O.MERCADOR]: [2.2, 0.5], [O.CAIXA_AEREA]: [1, 0.5], [O.VEDACAO]: [1.1, 0.3], [O.CANCELA]: [1.1, 0.48], [O.CANCELA_ABERTA]: [1.1, 0.48], [O.FOGUEIRA_APAGADA]: [0.35, 0.45],
   [O.ESTANTE]: [2, 0.5], [O.ARMARIO_MED]: [1.75, 0.46], [O.BOMBA_GAS]: [1.85, 0.4], [O.CORACAO]: [2.6, 0.7], [O.TOCHA]: [1.45, 0.16], [O.FOGUEIRA]: [0.5, 0.45], [O.ESPIGOES]: [0.55, 0.5], [O.ARAME]: [0.6, 0.5], [O.MINA]: [0.16, 0.3],
   [O.PURIFICADOR]: [2.1, 0.5], [O.HOLOFOTE]: [2.35, 0.34], [O.TORRE]: [1.25, 0.42], [O.FORJA]: [2, 0.48], [O.ENTRADA_MINA]: [1.1, 0.5], [O.ESCADA]: [2.7, 0.34], [O.COGUMELO]: [0.4, 0.4], [O.CAMA]: [0.6, 0.5], [O.CAMA_VELHA]: [0.6, 0.5], [O.CULTIVO]: [0.55, 0.5], [O.PLACA]: [1.1, 0.28], [O.CARRO]: [1.15, 0.52], [O.TENDA]: [1.2, 0.5], [O.ALGAS]: [1.2, 0.3], [O.OSTRA]: [0.45, 0.4], [O.BOLHAS]: [0.3, 0.4], [O.TABULETA]: [1.15, 0.34], [O.ESTATUA]: [1.45, 0.46], [O.ALAVANCA]: [1, 0.34],
 });

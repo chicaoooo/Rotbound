@@ -51,6 +51,18 @@ const SOUNDS = {
   step_madeira: (v, p) => { tone('triangle', 130 + Math.random() * 40, 70, 0.07, 0.07 * v, p); noise(0.03, 0.03 * v, 900, 1, p); },
   step_agua: (v, p) => { noise(0.16, 0.09 * v, 900 + Math.random() * 500, 2.5, p, 'bandpass'); tone('sine', 420, 760 + Math.random() * 300, 0.08, 0.02 * v, p, 0.05); },
   step_lama: (v, p) => { noise(0.1, 0.08 * v, 420, 2, p); tone('sine', 200, 90, 0.08, 0.03 * v, p, 0.03); },
+  thunder: (v, p) => { noise(0.35, 0.5 * v, 2400, 0.5, p, 'lowpass'); noise(2.6, 0.55 * v, 130, 0.5, p, 'lowpass', 0.05); noise(1.8, 0.35 * v, 90, 0.5, p, 'lowpass', 0.9); },
+  plane: (v, p) => { for (let i = 0; i < 4; i++) { tone('sawtooth', 78 + i * 3, 62 + i * 2, 7, 0.035 * v, p, i * 0.2); } noise(7, 0.08 * v, 240, 0.7, p, 'lowpass'); },
+  bell: (v, p) => { for (const [f, d] of [[1046, 0], [1318, 0.22], [1046, 0.5]]) tone('sine', f, f * 0.995, 0.9, 0.1 * v, p, d); },
+  radio: (v, p) => { for (let i = 0; i < 9; i++) noise(0.05 + Math.random() * 0.12, 0.12 * v, 1400 + Math.random() * 1600, 3, p, 'bandpass', i * 0.16); tone('square', 620, 620, 0.12, 0.03 * v, p, 1.5); },
+  meteor: (v, p) => { noise(3.6, 0.22 * v, 700, 0.6, p, 'bandpass'); tone('sine', 900, 90, 3.6, 0.08 * v, p); },
+  thud: (v, p) => { noise(0.3, 0.5 * v, 180, 0.8, p, 'lowpass'); tone('sine', 90, 40, 0.3, 0.3 * v, p); },
+  hiss: (v, p) => noise(1.1, 0.16 * v, 4200, 0.7, p, 'highpass'),
+  dig: (v, p) => { noise(0.16, 0.3 * v, 700, 0.8, p, 'lowpass'); noise(0.1, 0.12 * v, 2200, 1, p, 'bandpass', 0.05); },
+  plant: (v, p) => noise(0.12, 0.2 * v, 900, 0.8, p, 'lowpass'),
+  water: (v, p) => { noise(0.6, 0.14 * v, 2600, 0.9, p, 'bandpass'); for (let i = 0; i < 4; i++) tone('sine', 700 + Math.random() * 500, 1100, 0.06, 0.03 * v, p, i * 0.1); },
+  cluck: (v, p) => { for (const d of [0, 0.12, 0.26]) tone('square', 620, d > 0.2 ? 900 : 480, d > 0.2 ? 0.16 : 0.06, 0.035 * v, p, d); },
+  heart: (v, p) => { tone('sine', 660, 880, 0.14, 0.08 * v, p); tone('sine', 880, 1100, 0.18, 0.07 * v, p, 0.12); },
   splash: (v, p) => { noise(0.5, 0.3 * v, 1400, 0.8, p, 'bandpass'); noise(0.9, 0.16 * v, 500, 0.7, p, 'lowpass', 0.08); for (let i = 0; i < 5; i++) tone('sine', 400 + Math.random() * 500, 900, 0.07, 0.04 * v, p, 0.2 + i * 0.07); },
   bubbles: (v, p) => { for (let i = 0; i < 6; i++) { const f = 260 + Math.random() * 500; tone('sine', f, f * 1.8, 0.07, 0.08 * v, p, i * 0.06 + Math.random() * 0.03); } },
   cast: (v, p) => { noise(0.25, 0.1 * v, 3200, 2, p, 'bandpass'); tone('sine', 500, 800, 0.08, 0.06 * v, p, 0.45); noise(0.12, 0.08 * v, 900, 1, p, 'bandpass', 0.45); },
@@ -121,6 +133,8 @@ const MOODS = {
   agua: { root: 41, scale: [0, 2, 5, 7, 9], chords: [[0, 7, 14], [-3, 4, 11], [-5, 2, 9], [-1, 7, 12]], beat: 10, notes: 0.45, wind: 0.05, cut: 500 },
   caverna: { root: 38, scale: [0, 2, 3, 7, 10], chords: [[0, 7], [-2, 5], [0, 8], [-4, 3]], beat: 10, notes: 0.35, wind: 0.02, cut: 420 },
 };
+let rainG = null, rainF = null;
+export function setRain(v, inside) { if (!rainG) return; rainG.gain.setTargetAtTime(v * (inside ? 0.05 : 0.085), ctx.currentTime, 1.2); rainF.frequency.setTargetAtTime(inside ? 900 : 5200, ctx.currentTime, 0.3); }
 let mood = 'menu', wind = null, nextBar = 0, bar = 0, nextPulse = 0;
 export function setMood(m) {
   if (m === mood || !MOODS[m]) return; mood = m;
@@ -134,6 +148,7 @@ function startWind() {
   const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 320; f.Q.value = 0.8; const g = ctx.createGain(); g.gain.value = 0;
   const l = ctx.createOscillator(), lg = ctx.createGain(); l.frequency.value = 0.09; lg.gain.value = 140; l.connect(lg).connect(f.frequency); l.start();
   s.connect(f).connect(g).connect(ambG); s.start(); wind = g;
+  const r = ctx.createBufferSource(); r.buffer = noiseBuf; r.loop = true; r.playbackRate.value = 0.8; rainF = ctx.createBiquadFilter(); rainF.type = 'lowpass'; rainF.frequency.value = 5200; const h = ctx.createBiquadFilter(); h.type = 'highpass'; h.frequency.value = 350; rainG = ctx.createGain(); rainG.gain.value = 0; r.connect(rainF).connect(h).connect(rainG).connect(ambG); r.start();
 }
 function note(type, n, t, a, hold, rel, vol, cut, pan = 0) {
   const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(), p = ctx.createStereoPanner();

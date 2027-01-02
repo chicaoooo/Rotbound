@@ -26,7 +26,8 @@ export class Net {
   connect(url, name, pass) {
     return new Promise((resolve, reject) => {
       let ws;
-      try { ws = new WebSocket(url); } catch (e) { return reject(new Error('Endereço inválido')); }
+      try { ws = url === 'local:' ? window.rotbound.socket() : new WebSocket(url); } // 'local:' é o mundo que corre no próprio telemóvel
+      catch (e) { return reject(new Error('Endereço inválido')); }
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
       let done = false;

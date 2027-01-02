@@ -7,11 +7,14 @@ export const DEFAULTS = {
   // vídeo
   qualidade: 'media', sombras: 1, distancia: 52, resolucao: 1, antialias: true, erva: 1, fov: 75, brilho: 1,
 };
+// app de telemóvel (ver mobile/): controlos de toque e gráficos leves de origem
+export const TOUCH = !!globalThis.rotbound?.mobile;
 export const PRESETS = {
   baixa: { sombras: 0, distancia: 34, resolucao: 0.7, antialias: false, erva: 0 },
   media: { sombras: 1, distancia: 52, resolucao: 1, antialias: true, erva: 1 },
   alta: { sombras: 2, distancia: 64, resolucao: 1, antialias: true, erva: 2 },
 };
+if (TOUCH) Object.assign(DEFAULTS, { qualidade: 'baixa', ...PRESETS.baixa, balanco: 0.6, minimapa: true });
 const subs = new Set();
 export const settings = {
   get(k) { return store.get('cfg_' + k, DEFAULTS[k]); },
@@ -36,8 +39,9 @@ export const keys = {
   // devolve a ação que ficou com a tecla antiga (troca), se houver
   bind(a, code) { const m = { ...(store.get('teclas', {}) || {}) }, old = this.code(a), other = Object.keys(ACTIONS).find(b => b !== a && this.code(b) === code); m[a] = code; if (other) m[other] = old; store.set('teclas', m); for (const f of subs) f('teclas'); return other || null; },
   reset() { store.set('teclas', {}); for (const f of subs) f('teclas'); },
-  label(a) { return codeLabel(this.code(a)); },
+  label(a) { return TOUCH ? TOUCH_LABEL[a] || ACTIONS[a][0] : codeLabel(this.code(a)); },
 };
+const TOUCH_LABEL = { interagir: 'Mão', saltar: 'Saltar', inventario: 'Mochila', mapa: 'Mapa', construir: 'Construir', recarregar: 'Recarregar', missoes: 'Missões', esquivar: 'Esquivar', largar: 'Largar' };
 let layout = null; globalThis.navigator?.keyboard?.getLayoutMap?.().then(m => { layout = m; }).catch(() => {});
 export function codeLabel(c) {
   const n = { Space: 'Espaço', ShiftLeft: 'Shift', ShiftRight: 'Shift dir.', ControlLeft: 'Ctrl', ControlRight: 'Ctrl dir.', AltLeft: 'Alt', AltRight: 'AltGr', Enter: 'Enter', Tab: 'Tab', Backspace: 'Apagar', CapsLock: 'Caps', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }[c]; if (n) return n;

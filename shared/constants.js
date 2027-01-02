@@ -1,5 +1,5 @@
 // Rotbound — constantes partilhadas entre anfitrião (simulação) e clientes (ecrã).
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 export const TILE = 32;            // píxeis por bloco
 export const CHUNK = 32;           // blocos por chunk
 export const WORLD = 2048;         // blocos por lado
@@ -49,7 +49,7 @@ export function darknessAt(clock) {
 export const T = {
   VAZIO: 0, RELVA: 1, FLORESTA: 2, AREIA: 3, AGUA: 4, AGUA_FUNDA: 5, LAMA: 6,
   ROCHA_CHAO: 7, ASFALTO: 8, SOALHO: 9, TERRA_PODRE: 10, ERVA_SECA: 11, CRATERA: 12, LADRILHO: 13, CAVERNA: 14,
-  FUNDO: 15, RUINA: 16, PLACA_PESO: 17, CAMARA: 18,
+  FUNDO: 15, RUINA: 16, PLACA_PESO: 17, CAMARA: 18, HORTA: 19, HORTA_MOLHADA: 20,
 };
 export const TERRAIN = {
   [T.VAZIO]: { name: 'Vazio', solid: true, color: '#000' },
@@ -71,6 +71,8 @@ export const TERRAIN = {
   [T.RUINA]: { name: 'Laje antiga', color: '#6c8480' },
   [T.PLACA_PESO]: { name: 'Placa de peso', color: '#b49448' },
   [T.CAMARA]: { name: 'Câmara selada', color: '#4c6468' },
+  [T.HORTA]: { name: 'Terra cavada', color: '#6e4e30' },
+  [T.HORTA_MOLHADA]: { name: 'Terra regada', color: '#43301f' },
 };
 
 // ---------- Objetos (camada de cima) ----------
@@ -89,6 +91,8 @@ export const O = {
   ALGAS: 57, CORAL: 58, OSTRA: 59, BOLHAS: 60, CASCO: 61, CAIXOTE_NAUFRAGIO: 62, PAREDE_RUINA: 63, SELO: 64, COFRE_ANTIGO: 65,
   TABULETA: 66, LUZ_APAGADA: 67, LUZ_ACESA: 68, ESTATUA: 69, ALAVANCA: 70,
   PILAR_PEIXE: 71, PILAR_LUA: 72, PILAR_SOL: 73, PILAR_ANCORA: 74, PILAR_PEIXE_ON: 75, PILAR_LUA_ON: 76, PILAR_SOL_ON: 77, PILAR_ANCORA_ON: 78,
+  TRIGO_1: 79, TRIGO_2: 80, TRIGO_3: 81, CENOURA_1: 82, CENOURA_2: 83, CENOURA_3: 84, TOMATE_1: 85, TOMATE_2: 86, TOMATE_3: 87, BATATA_1: 88, BATATA_2: 89, BATATA_3: 90,
+  VEDACAO: 91, CANCELA: 92, CANCELA_ABERTA: 93, FOGUEIRA_APAGADA: 94, MERCADOR: 95, CAIXA_AEREA: 96,
 };
 
 export const OBJECTS = [];
@@ -97,7 +101,7 @@ def(O.NADA, { name: '', hp: 0 });
 def(O.ARVORE, { name: 'Árvore', hp: 60, solid: true, tool: 'axe', drops: [['madeira', 4, 1], ['madeira', 1, 0.5]], regrow: 'tree' });
 def(O.ARVORE_MORTA, { name: 'Tronco morto', hp: 40, solid: true, tool: 'axe', drops: [['madeira', 2, 1]] });
 def(O.ARBUSTO, { name: 'Arbusto', hp: 8, drops: [['fibra', 2, 1], ['madeira', 1, 0.3]] });
-def(O.ERVA_ALTA, { name: 'Erva alta', hp: 4, drops: [['fibra', 1, 1], ['fibra', 1, 0.4]] });
+def(O.ERVA_ALTA, { name: 'Erva alta', hp: 4, drops: [['fibra', 1, 1], ['fibra', 1, 0.4], ['sementes_trigo', 1, 0.07]] });
 def(O.ARBUSTO_BAGAS, { name: 'Arbusto de bagas', hp: 6, drops: [['bagas', 3, 1]], becomes: O.ARBUSTO_VAZIO });
 def(O.ARBUSTO_VAZIO, { name: 'Arbusto (sem bagas)', hp: 8, drops: [['fibra', 2, 1]], regrowTo: O.ARBUSTO_BAGAS });
 def(O.ERVAS_MED, { name: 'Ervas medicinais', hp: 3, drops: [['erva', 1, 1], ['erva', 1, 0.3]] });
@@ -117,7 +121,7 @@ def(O.CAIXA_MILITAR, { name: 'Caixa militar', hp: 80, solid: true, loot: 'bunker
 def(O.CORACAO, { name: 'Coração da Podridão', hp: 60000, solid: true, tool: 'none', light: 6, lightColor: 0xa0e040 });
 def(O.PAREDE_BETAO, { name: 'Parede de betão', hp: 600, solid: true, tool: 'pick', tier: 1, drops: [['pedra', 3, 1], ['sucata', 1, 0.4]] });
 def(O.CERCA, { name: 'Cerca', hp: 30, solid: true, tool: 'axe', drops: [['madeira', 1, 1]] });
-def(O.CULTIVO, { name: 'Cultivo abandonado', hp: 4, drops: [['bagas', 2, 0.7], ['fibra', 1, 1], ['erva', 1, 0.15]] });
+def(O.CULTIVO, { name: 'Cultivo abandonado', hp: 4, drops: [['bagas', 2, 0.5], ['fibra', 1, 1], ['erva', 1, 0.15], ['sementes_trigo', 2, 0.3], ['sementes_cenoura', 1, 0.28], ['sementes_tomate', 1, 0.2], ['sementes_batata', 1, 0.25]] });
 def(O.MESA, { name: 'Mesa', hp: 25, solid: true, tool: 'axe', drops: [['madeira', 2, 1]] });
 def(O.SACOS, { name: 'Sacos de areia', hp: 120, solid: true, drops: [['tecido', 1, 0.6], ['pedra', 1, 0.5]] });
 def(O.TENDA, { name: 'Tenda', hp: 20, solid: true, drops: [['tecido', 2, 1], ['corda', 1, 0.5]] });
@@ -153,6 +157,16 @@ for (let i = 0; i < 4; i++) {
   def(O.PILAR_PEIXE_ON + i, { name: 'Pilar aceso: ' + SYMBOLS[i].slice(2), hp: 1000, solid: true, tool: 'none', light: 3.5, lightColor: 0xffd070, natural: true });
 }
 
+// quintas
+['Trigo', 'Cenouras', 'Tomates', 'Batatas'].forEach((n, i) => [' (rebento)', ' (a crescer)', ' (pronto a colher)'].forEach((s, j) => def(O.TRIGO_1 + i * 3 + j, { name: n + s, hp: 3, crop: j, ...(j === 2 ? { interact: true } : {}) })));
+def(O.VEDACAO, { name: 'Vedação', hp: 80, solid: true, built: true, item: 'vedacao', repair: 'madeira' });
+def(O.CANCELA, { name: 'Cancela', hp: 80, solid: true, built: true, item: 'cancela', door: O.CANCELA_ABERTA, repair: 'madeira', interact: true });
+def(O.CANCELA_ABERTA, { name: 'Cancela (aberta)', hp: 80, built: true, item: 'cancela', door: O.CANCELA, open: true, repair: 'madeira', interact: true });
+def(O.FOGUEIRA_APAGADA, { name: 'Fogueira apagada', hp: 80, built: true, item: 'fogueira', interact: true, relight: true, repair: 'pedra' });
+// acontecimentos
+def(O.MERCADOR, { name: 'Mercador', hp: 60000, solid: true, tool: 'none', interact: true, shop: true, light: 4, lightColor: 0xffc070, natural: true });
+def(O.CAIXA_AEREA, { name: 'Caixa aérea', hp: 200, solid: true, tool: 'none', loot: 'aerea', interact: true, crate: true });
+
 def(O.PAREDE_MADEIRA, { name: 'Parede de madeira', hp: 150, solid: true, built: true, item: 'parede_madeira', repair: 'madeira' });
 def(O.PORTA_MADEIRA, { name: 'Porta de madeira', hp: 120, solid: true, built: true, item: 'porta_madeira', door: O.PORTA_MADEIRA_ABERTA, repair: 'madeira', interact: true });
 def(O.PORTA_MADEIRA_ABERTA, { name: 'Porta de madeira (aberta)', hp: 120, solid: false, built: true, item: 'porta_madeira', door: O.PORTA_MADEIRA, open: true, repair: 'madeira', interact: true });
@@ -177,7 +191,7 @@ def(O.CAMA, { name: 'Cama', hp: 120, solid: false, built: true, item: 'cama', be
 def(O.PURIFICADOR, { name: 'Purificador', hp: 1500, solid: true, built: true, item: 'purificador', purifier: true, interact: true, light: 8, lightColor: 0x60ffb0, repair: 'lingote' });
 
 // objetos baixos: dá para saltar por cima e ficar em cima deles (altura em blocos)
-for (const [o, h] of [[O.CERCA, 1], [O.MESA, 0.86], [O.SACOS, 0.95], [O.CAIXOTE, 0.9], [O.CAIXOTE_MINA, 0.9], [O.CAIXA_MILITAR, 0.9], [O.CAMA_VELHA, 0.55], [O.TENDA, 1], [O.CARRO, 1.1], [O.BAU, 0.74], [O.BANCADA, 0.9], [O.CAIXOTE_NAUFRAGIO, 0.9]]) OBJECTS[o].low = h;
+for (const [o, h] of [[O.CERCA, 1], [O.MESA, 0.86], [O.SACOS, 0.95], [O.CAIXOTE, 0.9], [O.CAIXOTE_MINA, 0.9], [O.CAIXA_MILITAR, 0.9], [O.CAMA_VELHA, 0.55], [O.TENDA, 1], [O.CARRO, 1.1], [O.BAU, 0.74], [O.BANCADA, 0.9], [O.CAIXOTE_NAUFRAGIO, 0.9], [O.VEDACAO, 1], [O.CANCELA, 1], [O.CAIXA_AEREA, 1.1]]) OBJECTS[o].low = h;
 
 // debaixo de água nada-se por cima das coisas: altura de cada objeto (a rocha vai até à superfície)
 const FULL_ROCK = new Set([O.ROCHA_FUNDA, O.CARVAO, O.FERRO, O.ENXOFRE, O.CRISTAL]);
@@ -223,6 +237,9 @@ export const ANIMALS = {
   carpa: { id: 24, name: 'Carpa', hp: 12, speed: 2.8, r: 0.28, fish: true, drops: [['peixe_carpa', 1, 1]] },
   medusa: { id: 25, name: 'Medusa', hp: 14, speed: 0.9, r: 0.35, fish: true, sting: 9, drops: [['gelatina', 1, 1]] },
   lucio: { id: 26, name: 'Lúcio gigante', hp: 120, speed: 4.3, r: 0.5, fish: true, dmg: 20, aggressive: true, hunter: 9, drops: [['peixe_lucio', 2, 1], ['perola', 1, 0.5]] },
+  galinha: { id: 28, name: 'Galinha', hp: 8, speed: 3, r: 0.22, farm: true, drops: [['carne_crua', 1, 1]] },
+  ovelha: { id: 29, name: 'Ovelha', hp: 30, speed: 2.8, r: 0.4, farm: true, drops: [['carne_crua', 2, 1], ['la', 1, 0.7]] },
+  vaca: { id: 30, name: 'Vaca', hp: 60, speed: 2.4, r: 0.5, farm: true, drops: [['carne_crua', 5, 1], ['tecido', 2, 0.6]] },
 };
 export const ANIMAL_BY_ID = Object.fromEntries(Object.entries(ANIMALS).map(([k, v]) => [v.id, k]));
 

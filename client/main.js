@@ -5,7 +5,8 @@ import { Voice } from './voice.js';
 import { loadStructures } from '../shared/structures.js';
 import { Hud } from './hud.js';
 import { initMenus, mainMenu, hideMenu, pauseMenu, closePause, pauseKey, generatorFor, esc } from './menus.js';
-import { settings, keys } from './settings.js';
+import { settings, keys, TOUCH } from './settings.js';
+import { startTouch, touchStyles } from './toque.js';
 import { makeScene } from './scene.js';
 import * as audio from './audio.js';
 import { stepPlayer } from '../shared/world.js';
@@ -35,7 +36,7 @@ async function boot() {
   audio.setVolume(store.get('vol', 0.6)); audio.setMusic(store.get('musica', 0.5)); audio.setMood('menu');
   initMenus({ connect, game: () => G, resume: () => togglePause(), endGame: () => endGame(null, true), served: servedByHost });
   await Promise.all(['600 20px "Barlow Condensed"', '700 20px "Barlow Condensed"', '400 16px Barlow', '600 16px Barlow'].map(f => document.fonts.load(f))).catch(() => {});
-  applyUi(); settings.on(applyUi);
+  if (TOUCH) touchStyles(); applyUi(); settings.on(applyUi);
   if (R?.autojoin) return connect(R.autojoin, R.autoname || 'Teste', '');
   mainMenu();
 }
@@ -59,7 +60,7 @@ function startGame(net, w, hostInfo) {
     net, world, items: DATA.items, recipes: DATA.recipes, art: ART, seed: w.seed, myId: w.id, worldName: w.name,
     host: hostInfo, ips: w.ips || [], port: w.port, isLocal: w.local,
     me: { x: w.spawn.x, y: w.spawn.y }, pred: { x: w.spawn.x, y: w.spawn.y, stamina: 100, dodgeT: 0, kx: 0, ky: 0 }, pending: [], seq: 0, offX: 0, offY: 0,
-    players: [], plSnaps: [], entSnaps: [], drops: [], pings: [], powered: new Set(w.pw || []), rotCache: new Map(), unlocked: new Set(w.rec || []),
+    players: [], plSnaps: [], entSnaps: [], drops: [], pings: [], events: w.evs || [], powered: new Set(w.pw || []), rotCache: new Map(), unlocked: new Set(w.rec || []),
     time: w.time, clock: w.time.c, inv: null, meState: null, keys: new Set(), mouseL: false, mouseR: false, build: false, dead: false, paused: false,
     explored, generator: generatorFor(String(w.seed)), zoom: 1.375, locked: false, aim: 0, dodgeReq: false, gotFirst: false,
     held() { return G.inv ? G.inv.inv[G.inv.sel] : null; },
@@ -74,7 +75,7 @@ function startGame(net, w, hostInfo) {
   // camada de luz
   const lc = $('#light'); G.lightCanvas = lc; G.lightCtx = lc.getContext('2d');
   const oc = $('#overlay'); G.overCanvas = oc; G.overCtx = oc.getContext('2d');
-  const resize = () => { lc.width = Math.ceil(innerWidth / 2); lc.height = Math.ceil(innerHeight / 2); const d = window.devicePixelRatio || 1; oc.width = Math.round(innerWidth * d); oc.height = Math.round(innerHeight * d); };
+  const resize = () => { lc.width = Math.ceil(innerWidth / 2); lc.height = Math.ceil(innerHeight / 2); const d = Math.min(window.devicePixelRatio || 1, TOUCH ? 1.5 : 9); oc.width = Math.round(innerWidth * d); oc.height = Math.round(innerHeight * d); };
   resize(); window.addEventListener('resize', resize); G._resize = resize;
 
   // ---- mensagens ----
@@ -112,6 +113,10 @@ function startGame(net, w, hostInfo) {
   });
   net.on('fx', (m) => G.scene && G.scene.fx(m.l));
   net.on('tiles', (m) => { for (const c of world.applyTiles(m.l)) G.hud.markChunk(c); });
+  net.on('terr', (m) => { for (let i = 0; i < m.l.length; i += 3) { const x = m.l[i], y = m.l[i + 1], c = world.chunkAt(x, y); if (!c) continue; c.t[(y % CHUNK) * CHUNK + x % CHUNK] = m.l[i + 2]; G.hud.markChunk(c); for (const [a, b] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) { const d = world.chunkAt(x + a, y + b); if (d && G.scene) G.scene.view.mark(d.cx, d.cy, 3); } } });
+  net.on('evs', (m) => { G.events = m.l; });
+  net.on('plane', (m) => { G.plane = { ...m, t: performance.now() }; }); net.on('meteor', (m) => { G.meteor = { ...m, t: performance.now() }; });
+  net.on('shop', (m) => G.hud.openShop(m));
   net.on('inv', (m) => { G.inv = m; G.hud.setInv(m); });
   net.on('drops', (m) => { G.drops = m.l; });
   net.on('n', (m) => { G.hud.notice(m.text, m.kind); if (m.snd) audio.play(m.snd); G.hud.chat(null, m.text); });
@@ -177,19 +182,21 @@ function startGame(net, w, hostInfo) {
   window.addEventListener('keydown', kd); window.addEventListener('keyup', ku); window.addEventListener('blur', blur);
   G._unbind = () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', plc); window.removeEventListener('mousedown', noteClick, true); window.removeEventListener('resize', resize); };
 
+  if (TOUCH) { G.fakeLock = true; const stop = startTouch(G), un = G._unbind; G._unbind = () => { un(); stop(); }; }
   G.phaser = new Phaser.Game({
     type: Phaser.AUTO, parent: 'game', backgroundColor: '#000000', pixelArt: true, roundPixels: true, banner: false,
     scale: { mode: Phaser.Scale.RESIZE, width: innerWidth, height: innerHeight }, audio: { noAudio: true },
     scene: [makeScene(G)],
   });
   $('#loading').style.display = 'none';
-  const hostMsg = hostInfo && !hostInfo.solo ? ` Os amigos entram com o IP ${(G.ips[0] || '?')}:${G.port} (Esc para ver).` : '';
+  const hostMsg = hostInfo && !hostInfo.solo ? ` Os amigos entram com o IP ${(G.ips[0] || '?')}:${G.port} (${TOUCH ? 'está na pausa' : 'Esc para ver'}).` : '';
   setTimeout(() => G?.hud.notice(`Bem-vindo a ${w.name}.${hostMsg}`, 'info'), 600);
-  setTimeout(() => G?.hud.toast(`${keys.label('inventario')}: inventário e crafting. ${keys.label('construir')}: construir. ${keys.label('mapa')}: mapa.`), 1500);
+  setTimeout(() => G?.hud.toast(TOUCH ? 'Arrasta à esquerda para andar e à direita para olhar.' : `${keys.label('inventario')}: inventário e crafting. ${keys.label('construir')}: construir. ${keys.label('mapa')}: mapa.`), 1500);
   setTimeout(() => G?.lock(), 300);
 }
 
 function togglePause() {
+  if (G.host) R?.pause?.(!G.paused); // no telemóvel, a pausa pára mesmo o mundo
   if (G.paused) { G.paused = false; closePause(); G.lock(); return; }
   G.paused = true; G.keys.clear(); G.mouseL = false; G.unlock(); pauseMenu();
 }

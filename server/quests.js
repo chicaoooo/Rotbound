@@ -50,6 +50,9 @@ export const DAILY = [
   { t: 'Dia de pesca', d: 'Pesca 4 coisas com uma cana de pesca.', ev: 'fish', k: null, n: 4, rew: [['isco', 6]], xp: 40 },
   { t: 'Mergulhador', d: 'Apanha 6 algas no fundo de um lago. Nada até à água funda e mergulha.', ev: 'get', k: 'alga', n: 6, rew: [['sucata', 4], ['corda', 2]], xp: 50, minNight: 2 },
   { t: 'Enigma antigo', d: 'Resolve um enigma numas ruínas, no fundo de um lago ou nas cavernas.', ev: 'puzzle', k: null, n: 1, rew: [['lingote', 4], ['perola', 1]], xp: 120, minNight: 5 },
+  { t: 'Agricultor', d: 'Cava a terra com uma enxada e semeia 6 vezes. As sementes vêm dos cultivos abandonados e da erva alta.', ev: 'plant', k: null, n: 6, rew: [['sementes_tomate', 4], ['racao', 3]], xp: 50, minNight: 2 },
+  { t: 'Colheita', d: 'Colhe 6 plantas maduras.', ev: 'harvest', k: null, n: 6, rew: [['pao', 2]], xp: 50, minNight: 4 },
+  { t: 'Oportunidade', d: 'Aproveita um acontecimento: chega à caixa aérea, liberta o acampamento ou parte o meteorito.', ev: 'event', k: null, n: 1, rew: [['balas', 10], ['ligadura', 2]], xp: 90, minNight: 3 },
 ];
 
 export function questTotal(stats, q) {

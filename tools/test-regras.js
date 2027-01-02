@@ -167,6 +167,37 @@ test('pesca: lança, espera, puxa na altura certa e gasta isco', async () => {
     const all = new Set(); for (const b of ['lago', 'pantano', 'caverna']) for (let i = 0; i < 4000; i++) all.add(rollFish(b, { deep: i & 1, night: i & 2, rot: i & 4, luck: 3 })); for (const id in g.items) if (g.items[id].fish) assert.ok(all.has(id), id); for (const id of all) assert.ok(g.items[id], id);
   } finally { srv.close(); }
 });
+const field = (srv) => { // jogador num prado limpo, com o chão todo de relva à volta
+  const g = srv.game, p = g.addPlayer('Quim', () => {}, true), w = g.world; p.x = 1000.5; p.y = 1000.5; w.rot.radius = 0; for (let y = 975; y < 1026; y++) for (let x = 975; x < 1026; x++) { const c = w.chunkAt(x, y), i = (y % CHUNK) * CHUNK + x % CHUNK; c.t[i] = T.RELVA; c.o[i] = 0; } g.entities.clear(); g.clock = 100; return { g, p, w };
+};
+test('tempo: a chuva apaga fogueiras ao relento, rega a horta e o raio queima árvores', async () => {
+  const srv = await host(); try {
+    const { g, p, w } = field(srv); g.setTile(1003, 1000, O.FOGUEIRA); g.setTile(1006, 1000, O.FOGUEIRA); g.setTile(1007, 1000, O.PAREDE_MADEIRA); g.setTile(1006, 1001, O.PAREDE_MADEIRA); g.setTerrain(1000, 1003, T.HORTA);
+    g.weather.set('chuva', 999); for (let i = 0; i < 2400; i++) { g.tick++; g.weather.update(1 / 20); g.farm.update(1 / 20); } assert.equal(w.getO(1003, 1000), O.FOGUEIRA_APAGADA); assert.equal(w.getO(1006, 1000), O.FOGUEIRA, 'abrigada'); assert.equal(w.getT(1000, 1003), T.HORTA_MOLHADA);
+    g.addItem(p, 'madeira', 1); p.x = 1002.5; g.interact(p, 1003.5, 1000.5); assert.equal(w.getO(1003, 1000), O.FOGUEIRA); g.setTile(1015, 1000, O.ARVORE); g.weather.strike(1015, 1001); assert.equal(w.getO(1015, 1000), O.ARVORE_MORTA);
+  } finally { srv.close(); }
+});
+test('quinta: cavar, semear, regar, colher, domesticar e criar', async () => {
+  const srv = await host(); try {
+    const { g, p, w } = field(srv), use = (id, x, y) => { let i = p.inv.findIndex(s => s?.id === id); if (i < 0) { i = p.inv.findIndex(s => !s); p.inv[i] = g.newItem(id, id.startsWith('sem') || id === 'racao' ? 20 : 1); } p.inv[7] = [p.inv[i], p.inv[i] = p.inv[7]][0]; p.sel = 7; p.cd = 0; p.input = { a: 0, ax: x + 0.5, ay: y + 0.5, fire: true }; g.playerAttack(p); };
+    use('sementes_trigo', 1001, 1000); assert.equal(w.getO(1001, 1000), 0, 'sem cavar não dá'); use('enxada', 1001, 1000); assert.equal(w.getT(1001, 1000), T.HORTA); use('sementes_trigo', 1001, 1000); assert.equal(w.getO(1001, 1000), O.TRIGO_1);
+    const grow = (n) => { for (let i = 0; i < n; i++) { g.tick = (Math.floor(g.tick / 20) + 1) * 20; g.farm.update(1); } }; grow(300); assert.equal(w.getO(1001, 1000), O.TRIGO_1, 'seca não cresce');
+    const can = () => { p.inv[6] = { id: 'regador', n: 1, a: 5 }; p.sel = 6; p.cd = 0; p.input = { a: 0, ax: 1001.5, ay: 1000.5, fire: true }; g.playerAttack(p); }; can(); assert.equal(w.getT(1001, 1000), T.HORTA_MOLHADA); grow(300); assert.equal(w.getO(1001, 1000), O.TRIGO_2); can(); grow(400); assert.equal(w.getO(1001, 1000), O.TRIGO_3);
+    g.interact(p, 1001.5, 1000.5); assert.ok(g.count(p, 'trigo') >= 2); assert.equal(w.getO(1001, 1000), 0);
+    const feed = (a) => { p.inv[5] = { id: 'racao', n: 20 }; p.sel = 5; g.interact(p, a.x, a.y); }, a = g.spawnAnimal('vaca', 1001, 1001), b = g.spawnAnimal('vaca', 1001, 1002); for (const v of [a, b]) { feed(v); feed(v); assert.ok(v.tame); }
+    for (let i = 0; i < 400; i++) g.farm.tick(a, 1); assert.ok(a.ready); p.sel = 4; g.interact(p, a.x, a.y); assert.ok(g.count(p, 'leite') >= 1); feed(a); feed(a); feed(b); feed(b); const herd = () => [...g.entities.values()].filter(e => e.tame).length; assert.equal(herd(), 3, 'nasceu uma cria');
+    p.x = 1400; g.step(); assert.equal(herd(), 3, 'não desaparecem ao longe'); const st = JSON.parse(JSON.stringify(g.farm.state())); g.entities.clear(); g.farm.load(st); assert.equal(herd(), 3);
+  } finally { srv.close(); }
+});
+test('acontecimentos: caixa aérea, mercador, horda, acampamento e meteorito', async () => {
+  const srv = await host(); try {
+    const { g, p, w } = field(srv); for (let y = 880; y < 1120; y++) for (let x = 880; x < 1120; x++) { const c = w.chunkAt(x, y), i = (y % CHUNK) * CHUNK + x % CHUNK; c.t[i] = T.RELVA; c.o[i] = 0; } const ev = g.events, run = (s) => { for (let i = 0; i < s * 20; i++) { g.tick++; g.buildHash(); ev.update(1 / 20); ev.t = 999; } };
+    const at = (e) => w.getO(Math.floor(e.x), Math.floor(e.y)); let e = ev.start('aviao'); run(10); assert.equal(at(e), O.CAIXA_AEREA); p.x = e.x + 1.2; p.y = e.y; g.interact(p, e.x, e.y); assert.ok(g.count(p, 'balas') >= 15); run(1); assert.ok(!ev.list.length); assert.equal(g.stats['event:aviao'], 1);
+    p.x = p.y = 1000.5; e = ev.start('mercador'); assert.equal(at(e), O.MERCADOR); p.x = e.x + 1.2; p.y = e.y; p.inv.fill(null); g.interact(p, e.x, e.y); assert.equal(p.shop, e.id); const o = e.offers[0]; ev.buy(p, 0); assert.equal(g.count(p, o[0]), 0, 'sem pagar não leva'); g.addItem(p, o[2], o[3]); ev.buy(p, 0); assert.equal(g.count(p, o[0]), o[1]); run(301); assert.equal(at(e), 0);
+    p.x = p.y = 1000.5; g.night = 3; e = ev.start('horda'); assert.ok(e.ids.length > 5); const z = g.entities.get(e.ids[0]), d0 = Math.hypot(z.x - p.x, z.y - p.y); ev.end(e); g.entities.clear(); assert.ok(d0 > 25); e = ev.start('acampamento'); for (const id of e.ids) g.entities.delete(id); p.x = e.x + 3; p.y = e.y; run(1.5); assert.equal(g.stats['event:acampamento'], 1);
+    p.x = p.y = 1000.5; e = ev.start('meteorito'); run(5); assert.equal(at(e), O.CRISTAL);
+  } finally { srv.close(); }
+});
 test('dados: receitas, saque e missões usam itens que existem', async () => {
   const srv = await host(); try { const g = srv.game; for (const r of g.recipes) for (const id of [r.out, ...Object.keys(r.in)]) assert.ok(g.items[id], r.id + ' → ' + id); for (const t in LOOT) for (const [id] of LOOT[t]) assert.ok(g.items[id], id); for (const q of [...MAIN, ...DAILY]) for (const [id] of q.rew) assert.ok(g.items[id], id); for (const a of ACHIEVEMENTS) assert.ok(g.items[a.icon], a.id + ' → ' + a.icon); } finally { srv.close(); }
 });

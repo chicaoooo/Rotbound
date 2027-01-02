@@ -5,15 +5,15 @@ import { stepPlayer } from '../shared/world.js';
 import * as audio from './audio.js';
 import { EDGE_ORDER, CAVE_ORE } from './art.js';
 import { View3D } from './view3d.js';
-import { settings, keys } from './settings.js';
+import { settings, keys, TOUCH } from './settings.js';
 import { Overlay } from './overlay.js';
 
 const ROT_TERRAIN = new Set([T.RELVA, T.FLORESTA, T.ERVA_SECA, T.LAMA, T.AREIA, T.AGUA, T.AGUA_FUNDA, T.ROCHA_CHAO]);
-const OBJ_PARTICLE = { [O.ARVORE]: 0x6a4a2a, [O.ARVORE_MORTA]: 0x4a3a33, [O.ROCHA]: 0x8a8a8e, [O.CARVAO]: 0x2a2a2e, [O.FERRO]: 0xb07040, [O.ENXOFRE]: 0xd8c030, [O.CRISTAL]: 0x9ad848, [O.PAREDE_PEDRA]: 0x9a9aa0, [O.PAREDE_METAL]: 0x8a949c, [O.CARRO]: 0x8a4a3a, [O.PAREDE_BETAO]: 0x8a887e, [O.SACOS]: 0xb8a678, [O.TENDA]: 0x5f6a3a, [O.CERCA]: 0x8a5a30, [O.MESA]: 0x8a5a30, [O.ROCHA_FUNDA]: 0x5d5568, [O.COGUMELO]: 0x50c8e8, [O.CAIXOTE_MINA]: 0xa07a4a };
+const OBJ_PARTICLE = { [O.ARVORE]: 0x6a4a2a, [O.ARVORE_MORTA]: 0x4a3a33, [O.ROCHA]: 0x8a8a8e, [O.CARVAO]: 0x2a2a2e, [O.FERRO]: 0xb07040, [O.ENXOFRE]: 0xd8c030, [O.CRISTAL]: 0x9ad848, [O.PAREDE_PEDRA]: 0x9a9aa0, [O.PAREDE_METAL]: 0x8a949c, [O.CARRO]: 0x8a4a3a, [O.PAREDE_BETAO]: 0x8a887e, [O.SACOS]: 0xb8a678, [O.TENDA]: 0x5f6a3a, [O.CERCA]: 0x8a5a30, [O.VEDACAO]: 0x8a5a30, [O.CANCELA]: 0x8a5a30, [O.CAIXA_AEREA]: 0x6a7448, ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [O.TRIGO_1 + i, 0x6c9a3c])), [O.MESA]: 0x8a5a30, [O.ROCHA_FUNDA]: 0x5d5568, [O.COGUMELO]: 0x50c8e8, [O.CAIXOTE_MINA]: 0xa07a4a };
 // transições entre terrenos: o de maior prioridade entra pelo vizinho
 const EDGE_PRI = {}; EDGE_ORDER.forEach((t, i) => { EDGE_PRI[t] = i + 1; });
 const ROT_PRI = 50, DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-const NO_SHADOW = new Set([O.ERVA_ALTA, O.PEDRAS, O.PLACA, O.CULTIVO, O.ENTRADA_MINA, O.ESCADA, O.MINA, O.ARAME, O.ESPIGOES, O.PORTA_MADEIRA_ABERTA, O.PORTA_METAL_ABERTA, O.BOLHAS, O.ALGAS]);
+const NO_SHADOW = new Set([O.ERVA_ALTA, O.PEDRAS, O.PLACA, O.CULTIVO, O.ENTRADA_MINA, O.ESCADA, O.MINA, O.ARAME, O.ESPIGOES, O.PORTA_MADEIRA_ABERTA, O.PORTA_METAL_ABERTA, O.BOLHAS, O.ALGAS, O.CANCELA_ABERTA, O.FOGUEIRA_APAGADA, ...Array.from({ length: 12 }, (_, i) => O.TRIGO_1 + i)]);
 const WALLS = new Set([O.PAREDE_VELHA, O.PAREDE_BETAO, O.PAREDE_MADEIRA, O.PAREDE_PEDRA, O.PAREDE_METAL, O.PORTA_MADEIRA, O.PORTA_METAL, O.ROCHA_FUNDA, O.PAREDE_RUINA, O.SELO, O.CASCO]);
 const STEP_SND = { [T.AGUA]: 'agua', [T.LAMA]: 'lama', [T.SOALHO]: 'madeira', [T.ASFALTO]: 'pedra', [T.LADRILHO]: 'pedra', [T.ROCHA_CHAO]: 'pedra', [T.CAVERNA]: 'pedra', [T.RUINA]: 'pedra', [T.CAMARA]: 'pedra', [T.PLACA_PESO]: 'pedra', [T.FUNDO]: 'lama', [T.AGUA_FUNDA]: 'agua' };
 // frame de andar a partir da distância percorrida; parado = frame base
@@ -28,6 +28,8 @@ export function snapZoom(z) { return Math.max(0.5, Math.min(1.75, Math.round(z *
 export const MAP_MAX = 14; // píxeis por bloco: abaixo disto a vista 2D passa a mapa do mundo
 
 export function makeScene(G) {
+  // para a frente e para o lado, de -1 a 1: as teclas, ou o manípulo de toque
+  const axes = () => { const k = G.keys, s = G.stick; return s ? [s.f, s.d] : [(k.has('frente') ? 1 : 0) - (k.has('tras') ? 1 : 0), (k.has('direita') ? 1 : 0) - (k.has('esquerda') ? 1 : 0)]; };
   return class GameScene extends Phaser.Scene {
     constructor() { super('game'); }
     create() {
@@ -69,7 +71,7 @@ export function makeScene(G) {
     zoomStep(dir) {
       if (this.mode === 'fp') { if (dir < 0) this.toMap(false); return; }
       const h = G.hud;
-      if (h.mapOpen) { const z = h.mapZoom * (dir > 0 ? 1.25 : 0.8); if (z > MAP_MAX) { h.setMap(false); this.cam.setZoom(G.zoom = 0.5); return; } h.mapZoom = Math.max(0.35, z); return; }
+      if (h.mapOpen) { const z = h.mapZoom * (dir > 0 ? 1.25 : 0.8); if (z > MAP_MAX) { if (TOUCH) return this.toFp(); h.setMap(false); this.cam.setZoom(G.zoom = 0.5); return; } h.mapZoom = Math.max(0.35, z); return; }
       const z = G.zoom * (dir > 0 ? 1.3 : 1 / 1.3);
       if (z > 1.7) return this.toFp(); if (z < 0.5) { h.mapZoom = MAP_MAX; h.setMap(true); return; }
       G.zoom = z; this.applyZoom();
@@ -79,8 +81,8 @@ export function makeScene(G) {
     bindMouse() {
       const ui = (e) => e.target.closest?.('#hud .slot, #panel, #mapwrap, #note, #pause, #chatin, #menu, button, input');
       const on = (t, f, o) => { window.addEventListener(t, f, o); this.unb.push(() => window.removeEventListener(t, f, o)); }; this.unb = [];
-      on('mousemove', (e) => { if (this.mode === 'fp' && (G.locked || G.fakeLock)) this.view.look(e.movementX, e.movementY); });
-      on('mousedown', (e) => { if (this.mode !== 'fp' || G.hud.blocking || ui(e)) return; if (!G.locked && !G.fakeLock) { G.lock(); return; } this.onPointer(e.button, true); });
+      if (!TOUCH) on('mousemove', (e) => { if (this.mode === 'fp' && (G.locked || G.fakeLock)) this.view.look(e.movementX, e.movementY); });
+      if (!TOUCH) on('mousedown', (e) => { if (this.mode !== 'fp' || G.hud.blocking || ui(e)) return; if (!G.locked && !G.fakeLock) { G.lock(); return; } this.onPointer(e.button, true); });
       on('mouseup', (e) => this.onPointer(e.button, false));
       on('contextmenu', (e) => e.preventDefault());
       on('wheel', (e) => {
@@ -117,11 +119,11 @@ export function makeScene(G) {
       const k = G.keys; const blocked = G.hud.typing || G.paused;
       let mx = 0, my = 0;
       if (!blocked) { 
-        const f = (k.has('frente') ? 1 : 0) - (k.has('tras') ? 1 : 0), d = (k.has('direita') ? 1 : 0) - (k.has('esquerda') ? 1 : 0);
-        if (this.fp) { const c = Math.cos(this.view.yaw), s = Math.sin(this.view.yaw); mx = +(f * c - d * s).toFixed(4); my = +(f * s + d * c).toFixed(4); } else { mx = d; my = -f; } // em 3D anda-se para onde se olha
+        const [f, d] = axes();
+        if (this.fp) { const c = Math.cos(this.view.yaw), s = Math.sin(this.view.yaw); mx = +(f * c - d * s).toFixed(4); my = +(f * s + d * c).toFixed(4); } else { mx = +d.toFixed(4); my = +(-f).toFixed(4); } // em 3D anda-se para onde se olha
       }
       // debaixo de água nada-se para onde se olha, também para cima e para baixo
-      let mz = 0; if (this.fp && isSea(G.pred.y) && !blocked) { const f = (k.has('frente') ? 1 : 0) - (k.has('tras') ? 1 : 0), sp = Math.sin(this.view.pitch); if (f && Math.abs(sp) > 0.12) { mz = +(f * sp).toFixed(3); const q = 1 - Math.abs(sp) * 0.6; mx = +(mx * q).toFixed(4); my = +(my * q).toFixed(4); } }
+      let mz = 0; if (this.fp && isSea(G.pred.y) && !blocked) { const f = axes()[0], sp = Math.sin(this.view.pitch); if (f && Math.abs(sp) > 0.12) { mz = +(f * sp).toFixed(3); const q = 1 - Math.abs(sp) * 0.6; mx = +(mx * q).toFixed(4); my = +(my * q).toFixed(4); } }
       const w = this.mouseWorld();
       const inp = {
         t: 'i', s: ++G.seq, mx, my, ...(mz ? { mz } : {}), run: !blocked && k.has('correr'), dodge: G.dodgeReq && !blocked, jump: (k.has('saltar') || G.jumpReq) && !G.hud.blocking,
@@ -175,6 +177,7 @@ export function makeScene(G) {
       this.over.draw(dt, show3);
       this.flashes = this.flashes.filter(f => (f.t -= dt) > 0);
       G.hud.update(dt);
+      audio.setRain(isUnder(me.y) ? 0 : { chuva: 0.7, trovoada: 1 }[G.time.w] || 0, this.view.indoor(Math.floor(me.x), Math.floor(me.y)));
       audio.setMood(isSea(me.y) ? 'agua' : isUnder(me.y) ? 'caverna' : G.time.b || G.time.fin ? 'sangue' : G.time.ph === 'noite' || G.time.ph === 'crepusculo' ? 'noite' : 'dia');
     }
 
@@ -312,7 +315,7 @@ export function makeScene(G) {
         if (e.f & 1) img.setTintFill(0xffffff);
         else if (e.f & 16) img.setTint(0xffa060);
         else if (e.f & 4) img.setTint(0x90ff90);
-        else if (e.f & 32) img.setTint(0xff7090);
+        else if (e.f & 32 && e.k < 20) img.setTint(0xff7090);
         else img.clearTint();
         if (e.f & 8) img.setScale(scale * (1 + 0.06 * Math.sin(time / 40)));
         // elites brilham
@@ -410,6 +413,8 @@ export function makeScene(G) {
             this.flashes.push({ x, y, t: 0.15, r: 7 }); break;
           }
           case 'acid': for (let i = 0; i < 10; i++) { const a = Math.random() * 6.28; this.particles.push({ x, y, vx: Math.cos(a) * 3, vy: Math.sin(a) * 3, life: 0.5, max: 0.5, c: 0xa0e040, s: 3 }); } audio.play('acid', vol, pan); break;
+          case 'bolt': { this.view.bolt(x, y); this.boltT = 0.25; setTimeout(() => audio.play('thunder', Math.max(0.35, 1 - dist / 70), pan), Math.min(2200, dist * 28)); if (dist < 25) this.shake(260, 0.012); for (let i = 0; i < 30; i++) { const a = Math.random() * 6.28, s = 2 + Math.random() * 8; this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6, max: 0.6, c: i % 2 ? 0xffe0a0 : 0xffffff, s: 3 }); } break; }
+          case 'heart': for (let i = 0; i < 10; i++) { const a = Math.random() * 6.28; this.particles.push({ x, y, vx: Math.cos(a) * 1.6, vy: Math.sin(a) * 1.6, life: 0.9, max: 0.9, c: 0xff6080, s: 4 }); } audio.play('heart', vol, pan); break;
           case 'hurt': G.hud.hurtFlash(f.a); this.over.hurt(); this.shake(120, 0.006 + f.a * 0.01); audio.play('hurt'); break;
         }
       }

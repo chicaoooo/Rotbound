@@ -14,6 +14,10 @@ import { recipeState, learnable, BOOK_FOR } from '../shared/recipes.js';
 import { MAIN, DAILY, questTotal } from './quests.js';
 import { ACHIEVEMENTS } from './achievements.js';
 import { Trades } from './trade.js';
+import { Weather, WEATHER } from './weather.js';
+import { Events } from './events.js';
+import { Farm } from './farm.js';
+import { LIVESTOCK, FEED } from '../shared/crops.js';
 
 const key = (x, y) => x + ',' + y;
 const unkey = k => k.split(',').map(Number);
@@ -89,7 +93,7 @@ export class Game {
     this.finale = null;       // {x,y,t} — carga final do Purificador
     this.victory = false;
     this.log = opts.log || (() => {});
-    this.trades = new Trades(this);
+    this.trades = new Trades(this); this.weather = new Weather(this); this.events = new Events(this); this.farm = new Farm(this); this.dirtyTerr = [];
     this.caveT = 8; this.seaT = 3;
     this.chunkPlayers = null;
     if (this.opts.savePath && fs.existsSync(this.opts.savePath)) this.load();
@@ -241,6 +245,7 @@ export class Game {
     this.dirtyTiles.set(k, [x, y]);
     if (prev !== o && (OBJECTS[prev].solid || no.solid || OBJECTS[prev].built || no.built)) this.ffDirty = true;
   }
+  setTerrain(x, y, t) { const c = this.world.chunkAt(x, y); if (!c) return; c.t[(y % CHUNK) * CHUNK + (x % CHUNK)] = t; c.modified = true; this.dirtyTerr.push(x, y, t); }
   damageTile(x, y, dmg) {
     const o = this.world.getO(x, y); if (!o) return;
     const hp = this.world.getH(x, y) - dmg;
@@ -337,6 +342,8 @@ export class Game {
       case 'use': return this.useHeld(p, m.x, m.y);
       case 'unequip': return this.unequip(p, m.s | 0);
       case 'trade': return this.trades.handle(p, m);
+      case 'buy': return this.events.buy(p, m.i | 0);
+      case 'shopClose': p.shop = null; return;
       case 'mapq': if (Array.isArray(m.l) && p.mapQ.length < 4096) for (const k of m.l.slice(0, 512)) if (Number.isInteger(k) && k >= 0 && k < CHUNKS * CHUNKS_H && p.explored[k >> 3] >> (k & 7) & 1) p.mapQ.push(k); return;
     }
   }
@@ -359,10 +366,13 @@ export class Game {
       case 'tp': { const x = +a[1], y = +a[2]; if (!(x >= 0 && y >= 0 && x < WORLD && y < WORLD_H)) return say('Ex.: /tp 1000 1000'); p.x = x + 0.5; p.y = y + 0.5; this.unstick(p); return; }
       case 'mina': { const e = this.nearestEntrance(p); if (!e) return say('Não há minas por perto.'); p.x = e.x + 0.5; p.y = e.y + 1.5; this.unstick(p); return say(`Entrada de mina em ${e.x}, ${e.y}.`); }
       case 'lago': { const s = this.world.gen.sea.nearest(p.x, p.y % WORLD, a[1]); if (!s) return say('Não há lagos por perto. Ex.: /lago naufragio, /lago selos, /lago luzes, /lago estatuas'); p.x = s.x + s.w / 2; p.y = s.y + s.h / 2; p.z = p.vz = 0; return say(`${s.kind} no fundo, em ${s.x}, ${s.y}.`); }
+      case 'tempo': if (!WEATHER[a[1]]) return say('Ex.: /tempo chuva. Tipos: ' + Object.keys(WEATHER).join(', ')); this.weather.set(a[1]); return say(WEATHER[a[1]] + '.');
+      case 'evento': if (!this.events['start_' + a[1]]) return say('Ex.: /evento aviao. Tipos: aviao, mercador, horda, acampamento, meteorito'); return say(this.events.start(a[1]) ? 'Aí vem.' : 'Aqui não há sítio. Tenta noutro lado.');
+      case 'quinta': for (const [id, n] of [['enxada', 1], ['regador', 1], ['sementes_trigo', 10], ['sementes_cenoura', 10], ['sementes_tomate', 10], ['sementes_batata', 10], ['racao', 10], ['vedacao', 30], ['cancela', 2]]) this.addItem(p, id, n); for (const t of Object.keys(LIVESTOCK)) for (let i = 0; i < 2; i++) this.spawnAnimal(t, p.x + 2 + i, p.y + rand() * 3); return say('Material de quinta e animais.');
       case 'centro': p.x = CENTER + 10.5; p.y = CENTER + 10.5; this.unstick(p); return;
       case 'zombie': { const t = a[1] || 'errante'; if (!ZT[t]) return say('Tipos: ' + Object.keys(ZT).join(', ')); for (let i = 0; i < (+a[2] || 1); i++) this.spawnZombie(t, p.x + Math.cos(i) * 8, p.y + Math.sin(i) * 8); return; }
       case 'xp': this.giveXP(p, +a[1] || 500); return;
-      case 'ajuda': return say('Comandos: /noite [n], /dia, /dar item n, /tp x y, /centro, /mina, /lago tipo, /zombie tipo n, /xp n, /guardar');
+      case 'ajuda': return say('Comandos: /noite [n], /dia, /dar item n, /tp x y, /centro, /mina, /lago tipo, /tempo tipo, /evento tipo, /quinta, /zombie tipo n, /xp n, /guardar');
       case 'guardar': this.save(); return say('Mundo gravado.');
       default: return say('Comando desconhecido. /ajuda');
     }
@@ -569,6 +579,7 @@ export class Game {
       if (left) { bestDrop.item = left; this.notice(p, 'Inventário cheio'); } else this.drops.delete(bestDrop.id);
       this.dropsDirty = true; this.fx.push({ k: 'snd', s: 'pickup', x: p.x, y: p.y }); return;
     }
+    const pet = ax != null && (this.farm.animalAt(p, ax, ay) || FEED.has(this.held(p)?.id) && this.farm.animalAt(p)); if (pet) return this.farm.interact(p, pet);
     // 2. bloco apontado (ou o mais perto)
     let tgt = null;
     if (ax != null) {
@@ -599,6 +610,8 @@ export class Game {
       return;
     }
     if (def.passage) return this.usePassage(p, tgt, def);
+    if (def.shop) return this.events.open(p, tgt.x, tgt.y); if (def.crop === 2) return this.farm.harvest(p, tgt.x, tgt.y);
+    if (def.relight) { if (this.count(p, 'madeira') < 1) return this.notice(p, 'Precisas de 1 Madeira para a acender'); this.remove(p, 'madeira', 1); const h = this.world.getH(tgt.x, tgt.y); this.setTile(tgt.x, tgt.y, O.FOGUEIRA, h); if (m) this.meta.set(k, m); this.fx.push({ k: 'snd', s: 'place', x: tgt.x, y: tgt.y }); return; }
     if (def.tablet || def.lamp || def.seal != null || def.push || def.lever) return this.puzzle(p, tgt, def);
     if (def.loot) {
       if (m?.looted) return this.notice(p, 'Vazio');
@@ -714,7 +727,7 @@ export class Game {
     const f = p.fishing; if (!f) return; const it = this.held(p), d = it && this.items[it.id];
     if (!d || d.kind !== 'rod' || p.downed || Math.hypot(f.x - p.x, f.y - p.y) > d.range + 2) { p.fishing = null; return; }
     if (f.bite > 0) { f.bite -= dt; if (f.bite <= 0) { f.bite = 0; f.bait = false; f.t = (4 + rand() * 8) * d.wait; this.toast(p, 'O peixe fugiu'); } return; }
-    f.t -= dt; if (f.t <= 0) { f.bite = d.window; this.fx.push({ k: 'snd', s: 'bite_fish', x: f.x, y: f.y }); }
+    f.t -= dt * (this.weather.wet ? 1.4 : 1); if (f.t <= 0) { f.bite = d.window; this.fx.push({ k: 'snd', s: 'bite_fish', x: f.x, y: f.y }); }
   }
   landFish(p, d, f) {
     const tx = Math.floor(f.x), ty = Math.floor(f.y), id = rollFish(this.world.gen.biome(tx, ty), { deep: f.deep, night: this.phase === 'noite', rot: this.world.rot.isRot(tx, ty), luck: d.luck + (f.bait ? 1 : 0) }), it = this.held(p);
@@ -871,6 +884,7 @@ export class Game {
     if (d && (d.kind === 'food' || d.kind === 'med' || d.kind === 'misc' || d.kind === 'book')) { if (p.cd <= 0) { this.useHeld(p, inp.ax, inp.ay); p.cd = 0.5; } return; }
     if (p.cd > 0) return;
     if (d && d.kind === 'rod') { if (p.input.fire && p.rodHeld) return; p.rodHeld = true; return this.useRod(p, d); }
+    if (d && (d.kind === 'hoe' || d.kind === 'seed' || d.kind === 'can')) return this.farm.use(p, it, d);
     if (d && isSea(p.y) && (d.kind === 'ranged' && !d.sub || d.kind === 'throw')) { p.cd = 0.6; return this.notice(p, 'Não funciona debaixo de água. Usa um arpão ou uma arma de mão.'); }
     if (d && d.kind === 'ranged') return this.shoot(p, it, d);
     if (d && d.kind === 'throw') return this.throwMolotov(p, it, d);
@@ -956,6 +970,7 @@ export class Game {
       }
       return this.hitBuilt(p, x, y, o, d);
     }
+    if (def.crop != null) return this.farm.harvest(p, x, y);
     if (def.interact && def.loot) { this.interact(p, x + 0.5, y + 0.5); return true; }
     if (def.passage) { this.notice(p, 'Carrega em E para ' + (def.passage > 0 ? 'descer à mina' : 'subir à superfície')); return false; }
     if (def.msg) { this.notice(p, def.msg); return false; }
@@ -1042,7 +1057,7 @@ export class Game {
     this.consumeHeld(p);
   }
   makeNoise(x, y, r) {
-    const rr = r * r;
+    if (!isUnder(y)) r *= this.weather.noise; const rr = r * r;
     for (const z of this.entities.values()) if (z.kind === 'z' && (z.x - x) ** 2 + (z.y - y) ** 2 < rr) { z.aggro = 12; z.nx = x; z.ny = y; }
   }
 
@@ -1224,7 +1239,7 @@ export class Game {
     let target = np.p, dist = np.d;
     // Armadura da Podridão: os Errantes ignoram-te
     const stealth = target.armor[1] && this.items[target.armor[1].id]?.stealth && z.type === 'errante';
-    const detect = 13 * (1 - 0.15 * this.sk(target, 'furtivo')) * (this.phase === 'noite' && !isUnder(ty) ? 1.8 : 1);
+    const detect = 13 * (1 - 0.15 * this.sk(target, 'furtivo')) * (this.phase === 'noite' && !isUnder(ty) ? 1.8 : 1) * (this.weather.k === 'nevoeiro' && !isUnder(ty) ? 0.6 : 1) * (z.march != null ? 0.55 : 1);
     const hunting = !stealth && (z.night || z.aggro > 0 || dist < detect || def.boss);
     let sp = z.speed;
     const t0 = TERRAIN[this.world.getT(tx, ty)]; if (t0.slow) sp *= t0.slow;
@@ -1233,8 +1248,9 @@ export class Game {
     if (def.boss && z.hp < z.maxHp * 0.5) { sp *= 1.5; z.rage = true; }
     let mx = 0, my = 0;
     if (!hunting) {
-      z.wt -= dt; if (z.wt <= 0) { z.wt = 2 + rand() * 4; z.wander = rand() < 0.4 ? null : rand() * Math.PI * 2; }
+      z.wt -= dt; if (z.wt <= 0) { z.wt = 2 + rand() * 4; z.wander = rand() < 0.4 ? null : rand() * Math.PI * 2; if (z.camp && Math.hypot(z.camp[0] - z.x, z.camp[1] - z.y) > 7) z.wander = Math.atan2(z.camp[1] - z.y, z.camp[0] - z.x); }
       if (z.aggro > 0) { mx = z.nx - z.x; my = z.ny - z.y; }
+      else if (z.march != null) { z.marchT -= dt; const s = Math.sin(this.tick * 0.02 + z.id) * 0.3; mx = Math.cos(z.march + s) * 0.9; my = Math.sin(z.march + s) * 0.9; if (z.marchT <= 0) z.march = null; }
       else if (z.wander != null) { mx = Math.cos(z.wander) * 0.4; my = Math.sin(z.wander) * 0.4; }
     } else {
       // Cuspidor: fica à distância e cospe
@@ -1327,12 +1343,13 @@ export class Game {
     if (a.def.sting) { // a medusa anda à deriva e queima quem lhe toca
       if (np && np.d < a.r + PLAYER.r + 0.25 && a.cd <= 0) { a.cd = 1.5; this.hurtPlayer(np.p, a.def.sting, null); this.fx.push({ k: 'snd', s: 'zap', x: a.x, y: a.y }); }
     } else if (a.def.hunter && np && np.d < a.def.hunter && a.aggro <= 0 && lineOfSight(this.world, a.x, a.y, np.p.x, np.p.y)) a.aggro = 4;
-    if (!a.def.sting && (np && np.d < (sea ? 3.2 : 7) && !a.def.hunter || a.aggro > 0)) {
+    if (!a.def.sting && (np && np.d < (sea ? 3.2 : 7) && !a.def.hunter && !a.def.farm || a.aggro > 0)) {
       if (a.aggro > 0) a.aggro -= dt;
       if (a.def.aggressive && a.aggro > 0 && np) {
         mx = np.p.x - a.x; my = np.p.y - a.y; sp = a.speed;
         if (np.d < a.r + PLAYER.r + 0.3 && a.cd <= 0) { a.cd = 1.2; this.hurtPlayer(np.p, a.def.dmg, a); }
       } else if (np) { mx = a.x - np.p.x; my = a.y - np.p.y; sp = a.speed; }
+    } else if (a.def.farm && (a.st = this.farm.steer(a))) { mx = a.st[0]; my = a.st[1]; sp = a.speed * a.st[2];
     } else {
       a.wt -= dt; if (a.wt <= 0) { a.wt = 2 + rand() * 4; a.wander = rand() < 0.5 ? null : rand() * 6.28; }
       if (a.wander != null) { mx = Math.cos(a.wander); my = Math.sin(a.wander); }
@@ -1440,7 +1457,7 @@ export class Game {
   daySpawns(dt) {
     this.daySpawnT -= dt;
     if (this.daySpawnT > 0) return;
-    this.daySpawnT = 35 + rand() * 25;
+    this.daySpawnT = (35 + rand() * 25) * (this.weather.k === 'nevoeiro' ? 0.5 : 1);
     const alive = this.alivePlayers(); if (!alive.length) return;
     let dayZ = 0; for (const e of this.entities.values()) if (e.kind === 'z' && !e.night) dayZ++;
     if (dayZ >= 5 * alive.length) return;
@@ -1482,7 +1499,7 @@ export class Game {
   spawnAnimals(dt) {
     this.animalT -= dt; if (this.animalT > 0) return; this.animalT = 8;
     if (this.phase !== 'dia') return;
-    let n = 0; for (const e of this.entities.values()) if (e.kind === 'a' && !e.def.fish) n++;
+    let n = 0; for (const e of this.entities.values()) if (e.kind === 'a' && !e.def.fish && !e.tame) n++;
     if (n >= 6 * this.players.size) return;
     const pos = this.findSpawnPos(18, 30); if (!pos) return;
     const b = this.world.gen.biome(Math.floor(pos.x), Math.floor(pos.y));
@@ -1624,7 +1641,7 @@ export class Game {
     if (!this.digWorld) { const w = this.world; this.digWorld = { solid: (x, y) => { const o = OBJECTS[w.getO(x, y)]; if (o.built && o.solid && !o.noDig) return false; return w.solid(x, y); }, getO: (x, y) => w.getO(x, y), getT: (x, y) => w.getT(x, y) }; }
     for (const e of [...this.entities.values()]) {
       if (e.dead) continue;
-      const np = this.nearestPlayer(e.x, e.y);
+      const np = this.nearestPlayer(e.x, e.y); if (e.tame) { if (np && np.d < 60) this.updateAnimal(e, dt); continue; }
       if (!np || np.d > 110) {
         // o chefe não desaparece por alguém se afastar ou descer a uma mina: volta a apanhar o grupo
         if (e.def.boss) { if (this.tick % 20 === 0) { const pos = this.findSpawnPos(24, 34); if (pos && !isSea(pos.y)) { e.x = pos.x; e.y = pos.y; } } continue; }
@@ -1640,7 +1657,7 @@ export class Game {
     this.updateProjectiles(dt);
     this.updateStructures(dt);
     this.spawnAnimals(dt);
-    this.caveSpawns(dt); this.seaSpawns(dt);
+    this.caveSpawns(dt); this.seaSpawns(dt); this.weather.update(dt); this.events.update(dt); this.farm.update(dt); this.farm.spawn(dt);
     this.trades.update();
     this.updateRegrow();
     this.updateRot(dt);
@@ -1658,7 +1675,7 @@ export class Game {
           break;
         }
       }
-      if (this.tick - d.born > TICK_RATE * 600) { this.drops.delete(d.id); this.dropsDirty = true; }
+      if (this.tick - d.born > TICK_RATE * (d.keep ? 2400 : 600)) { this.drops.delete(d.id); this.dropsDirty = true; }
     }
     if (this.tick % 600 === 0) this.gcChunks();
   }
@@ -1749,7 +1766,7 @@ export class Game {
   toast(p, text) { p.send({ t: 'toast', text }); }
   timeInfo() {
     const ph = phaseAt(this.clock);
-    return { c: this.clock, ph: this.finale ? 'noite' : ph.k, n: this.night, b: !!this.nightPlan?.blood, fin: this.finale ? Math.ceil(this.finale.t) : 0, v: this.victory };
+    return { c: this.clock, ph: this.finale ? 'noite' : ph.k, n: this.night, b: !!this.nightPlan?.blood, fin: this.finale ? Math.ceil(this.finale.t) : 0, v: this.victory, w: this.weather.k };
   }
   // chamado após cada step pelo servidor
   outbound(sendBin) {
@@ -1767,7 +1784,7 @@ export class Game {
     const tiles = [...this.dirtyTiles.values()]; this.dirtyTiles.clear();
     const tileList = [];
     for (const [x, y] of tiles) tileList.push(x, y, this.world.getO(x, y), this.world.getH(x, y));
-    const sendEnts = this.tick % 2 === 0;
+    const sendEnts = this.tick % 2 === 0, terr = this.dirtyTerr; this.dirtyTerr = [];
     for (const p of this.players.values()) {
       // chunks
       const pcx = Math.floor(p.x / CHUNK), pcy = Math.floor(p.y / CHUNK);
@@ -1789,6 +1806,7 @@ export class Game {
         for (let i = 0; i < tileList.length; i += 4) if (p.sentChunks.has(chunkKey((tileList[i] / CHUNK) | 0, (tileList[i + 1] / CHUNK) | 0))) mine.push(tileList[i], tileList[i + 1], tileList[i + 2], tileList[i + 3]);
         if (mine.length) p.send({ t: 'tiles', l: mine });
       }
+      if (terr.length) { const l = []; for (let i = 0; i < terr.length; i += 3) if (p.sentChunks.has(chunkKey((terr[i] / CHUNK) | 0, (terr[i + 1] / CHUNK) | 0))) l.push(terr[i], terr[i + 1], terr[i + 2]); if (l.length) p.send({ t: 'terr', l }); }
       const me = {
         x: p.x, y: p.y, ack: p.lastSeq, hp: +p.hp.toFixed(1), hu: +p.hunger.toFixed(1), st: +p.stamina.toFixed(1), in: +p.infection.toFixed(1),
         ms: this.maxStamina(p), dT: +p.dodgeT.toFixed(3), dX: p.dodgeX, dY: p.dodgeY, kx: +p.kx.toFixed(3), ky: +p.ky.toFixed(3), vx: +(p.mvx || 0).toFixed(3), vy: +(p.mvy || 0).toFixed(3), z: +(p.z || 0).toFixed(4), vz: +(p.vz || 0).toFixed(4),
@@ -1838,7 +1856,7 @@ export class Game {
     };
     for (const e of list) {
       const kind = e.kind === 'z' ? e.def.id : e.def.id;
-      const flags = (e.flash > 0 ? 1 : 0) | (e.stun > 0 ? 2 : 0) | (e.elite ? 4 : 0) | (e.atk ? 8 : 0) | (e.burn || e.burnT > 0 ? 16 : 0) | (e.rage ? 32 : 0);
+      const flags = (e.flash > 0 ? 1 : 0) | (e.stun > 0 ? 2 : 0) | (e.elite ? 4 : 0) | (e.atk ? 8 : 0) | (e.burn || e.burnT > 0 ? 16 : 0) | (e.rage ? 32 : 0) | (e.baby > 0 ? 64 : 0) | (e.tame ? 128 : 0) | (e.ready ? 32 : 0);
       if (e.burnT > 0) e.burnT -= 0.1;
       put(e.id, kind, e.x, e.y, Math.max(0, Math.min(255, Math.round(e.hp / e.maxHp * 255))), flags, e.a);
     }
@@ -1849,7 +1867,7 @@ export class Game {
   welcome(p) {
     return {
       t: 'welcome', id: p.id, map: Buffer.from(p.explored).toString('base64'), seed: this.world.seed, name: this.opts.name, ver: VERSION, time: this.timeInfo(), rot: this.world.rot.state(),
-      spawn: this.spawn, rec: [...this.unlocked], diff: this.opts.difficulty, ff: this.opts.friendlyFire, hc: this.opts.hardcore, pw: [...this.powered].filter(k => this.holofotes.has(k)),
+      spawn: this.spawn, rec: [...this.unlocked], diff: this.opts.difficulty, ff: this.opts.friendlyFire, hc: this.opts.hardcore, pw: [...this.powered].filter(k => this.holofotes.has(k)), evs: this.events.state().l,
     };
   }
 
@@ -1863,7 +1881,7 @@ export class Game {
     for (const [k, s] of this.world.saved) chunks[k] = { t: Buffer.from(s.t).toString('base64'), o: Buffer.from(s.o).toString('base64'), h: Buffer.from(s.h.buffer, s.h.byteOffset, s.h.byteLength).toString('base64') };
     const data = {
       version: VERSION, name: this.opts.name, seed: this.world.seed, clock: this.clock, night: this.night, nextId: this.nextId,
-      rot: this.world.rot.state(), victory: this.victory, unlocked: [...this.unlocked], quests: { stats: this.stats, main: this.qMain, daily: this.daily, ach: this.ach }, players: this.savedPlayers, meta: Object.fromEntries(this.meta), regrow: this.regrow.map(r => ({ ...r, t: r.t - this.tick })),
+      rot: this.world.rot.state(), victory: this.victory, unlocked: [...this.unlocked], quests: { stats: this.stats, main: this.qMain, daily: this.daily, ach: this.ach }, players: this.savedPlayers, meta: Object.fromEntries(this.meta), regrow: this.regrow.map(r => ({ ...r, t: r.t - this.tick })), weather: this.weather.state(), farm: this.farm.state(), evTiles: this.events.list.filter(e => e.k === 'mercador' || e.k === 'aviao').map(e => [Math.floor(e.x), Math.floor(e.y)]),
       drops: [...this.drops.values()].filter(d => d.bp), options: { friendlyFire: this.opts.friendlyFire, hardcore: this.opts.hardcore, password: this.opts.password, difficulty: this.opts.difficulty },
       savedAt: new Date().toISOString(), chunks,
     };
@@ -1908,6 +1926,7 @@ export class Game {
       }
       this.regrow = (d.regrow || []).map(r => ({ ...r, t: Math.max(0, r.t) }));
       for (const dr of d.drops || []) this.drops.set(dr.id, { ...dr, born: 0 });
+      this.weather.load(d.weather); this.farm.load(d.farm); for (const [x, y] of d.evTiles || []) { const o = this.world.getO(x, y); if (o === O.MERCADOR || o === O.CAIXA_AEREA) this.setTile(x, y, 0, 0); }
       this.updatePurifiers();
       this.log(`Mundo carregado: ${this.opts.name} (noite ${this.night})`);
     } catch (e) { this.log('Não foi possível carregar o mundo: ' + e.message); }

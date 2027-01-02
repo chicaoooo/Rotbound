@@ -1,9 +1,11 @@
 // O que se escreve por cima do mundo, em 3D ou em 2D: mira, nomes, barras de vida, números de dano,
 // bússola, setas para os companheiros e direção de onde vem o dano.
 import { TILE, WORLD, CENTER, T, isSea, layerOf, OBJECTS, O, ZT, ZT_BY_ID, ANIMALS, ANIMAL_BY_ID, PLAYER_COLORS } from '../shared/constants.js';
-import { settings, keys } from './settings.js';
+import { LIVESTOCK, FEED } from '../shared/crops.js';
+import { settings, keys, TOUCH } from './settings.js';
 
 const css = (c) => '#' + PLAYER_COLORS[c].toString(16).padStart(6, '0');
+const EV = { aviao: '#ff8a5a', mercador: '#ffd070', horda: '#ff4a3a', acampamento: '#8fd0ff', meteorito: '#b8f060' };
 const wrap = (a) => { while (a > Math.PI) a -= 6.283185; while (a < -Math.PI) a += 6.283185; return a; };
 const F = '"Barlow Condensed", "Arial Narrow", sans-serif';
 
@@ -16,6 +18,8 @@ export class Overlay {
     if (G.hud.mapOpen) { this.label(''); return; }
     const under = layerOf(me.y), at = in3d ? (x, y, h) => s.view.project(x, y, h) : (x, y, h) => { const X = (x * TILE - v2.x) * z, Y = (y * TILE - v2.y) * z - h * 20 * z; return { x: X, y: Y, on: X > 0 && Y > 0 && X < W && Y < H, d: 10 }; };
     const text = (t, x, y, col, size = 15, al = 1, w = 600) => { c.globalAlpha = al; c.font = `${w} ${size}px ${F}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3.5; c.lineJoin = 'round'; c.strokeStyle = 'rgba(0,0,0,.8)'; c.strokeText(t, x, y); c.fillStyle = col; c.fillText(t, x, y); c.globalAlpha = 1; };
+    // vista 2D: chuva e nevoeiro por cima do mundo
+    if (!in3d && under === 0) { const w = G.time.w, now = performance.now() / 1000; if (w === 'nevoeiro') { c.fillStyle = 'rgba(170,182,184,.34)'; c.fillRect(0, 0, W, H); } if (w === 'chuva' || w === 'trovoada') { c.fillStyle = 'rgba(20,30,44,.26)'; c.fillRect(0, 0, W, H); c.strokeStyle = 'rgba(200,220,235,.4)'; c.lineWidth = 1.2; c.beginPath(); const n = w === 'chuva' ? 150 : 260; for (let i = 0; i < n; i++) { const q = now * 1.7 + i * 0.618, x = ((i * 397.3 + Math.floor(q) * 113) % W), y = (q % 1) * (H + 40) - 20; c.moveTo(x, y); c.lineTo(x - 3, y + 16); } c.stroke(); } if (s.boltT > 0) { s.boltT -= dt; c.fillStyle = `rgba(225,235,255,${Math.min(0.55, s.boltT * 2.6)})`; c.fillRect(0, 0, W, H); } }
     // barras de vida dos inimigos feridos
     for (const e of s.ents) {
       if (e.k >= 40 || !(e.hp < 255 || e.k === ZT.rei.id) || in3d && Math.hypot(e.x - me.x, e.y - me.y) > 22) continue; const big = e.k === ZT.rei.id, p = at(e.x, e.y, in3d ? (big ? 4.1 : e.k === ZT.rastejante.id ? 0.95 : e.k === ZT.brutamontes.id ? 2.5 : e.k >= 20 ? 1.3 : 2.05) + (under === 2 ? (s.view.anim.get(e.id)?.hb || 0) : 0) : 1.1);
@@ -36,12 +40,13 @@ export class Overlay {
   }
   targets(under) { // pontos de interesse para a bússola e para as setas
     const G = this.G, L = []; for (const p of G.players) if (p.id !== G.myId && !(p.f & 2)) L.push([p.x, p.y, css(p.c), p.n]); for (const p of G.pings) L.push([p.x, p.y, '#ffe040', p.from]);
+    if (!under) for (const e of G.events || []) L.push([e.x, e.y, EV[e.k] || '#fff', e.n]);
     if (G.inv?.bp) L.push([G.inv.bp.x, G.inv.bp.y, '#e5a13d', 'Mochila']);
     if (under === 2 && G.meState?.o2 < G.meState?.om * 0.6) { const me = G.me, b = (this.s.view.vents || []).reduce((q, v) => { const d = Math.hypot(v[0] - me.x, v[1] - me.y); return !q || d < q[2] ? [v[0], v[1], d] : q; }, null); if (b) L.push([b[0], b[1], '#9fe8ff', 'Ar']); }
     return L;
   }
   compass(c, W, under, text) {
-    const G = this.G, yaw = this.s.view.yaw, me = G.me, w = Math.min(440, W * 0.36), y = 22, X = (a) => W / 2 + wrap(a - yaw) / 1.45 * w / 2, vis = (a) => Math.abs(wrap(a - yaw)) < 1.45, al = (a) => 1 - Math.pow(Math.abs(wrap(a - yaw)) / 1.45, 3);
+    const G = this.G, yaw = this.s.view.yaw, me = G.me, w = Math.min(440, W * (TOUCH ? 0.25 : 0.36)), y = 22, X = (a) => W / 2 + wrap(a - yaw) / 1.45 * w / 2, vis = (a) => Math.abs(wrap(a - yaw)) < 1.45, al = (a) => 1 - Math.pow(Math.abs(wrap(a - yaw)) / 1.45, 3);
     c.strokeStyle = 'rgba(236,231,216,.5)'; c.lineWidth = 1.5; for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12; if (!vis(a) || i % 6 === 0) continue; c.globalAlpha = al(a) * 0.8; c.beginPath(); c.moveTo(X(a), y - (i % 3 ? 3 : 6)); c.lineTo(X(a), y + (i % 3 ? 3 : 6)); c.stroke(); } c.globalAlpha = 1;
     [['E', 0], ['S', Math.PI / 2], ['O', Math.PI], ['N', -Math.PI / 2]].forEach(([n, a]) => { if (vis(a)) text(n, X(a), y, n === 'N' ? '#b8d04a' : '#ece7d8', 20, al(a), 700); });
     const mark = (x, yy, col, n) => { const a = Math.atan2(yy % WORLD - me.y % WORLD, x - me.x), off = Math.max(-1.45, Math.min(1.45, wrap(a - yaw))), px = W / 2 + off / 1.45 * w / 2; c.fillStyle = col; c.strokeStyle = 'rgba(0,0,0,.8)'; c.lineWidth = 2; c.beginPath(); if (Math.abs(off) >= 1.44) { const k = Math.sign(off); c.moveTo(px + k * 12, y); c.lineTo(px + k * 2, y - 7); c.lineTo(px + k * 2, y + 7); } else { c.moveTo(px, y + 11); c.lineTo(px - 6, y + 20); c.lineTo(px + 6, y + 20); } c.closePath(); c.stroke(); c.fill(); if (n) { const d = Math.round(Math.hypot(x - me.x, yy % WORLD - me.y % WORLD)); text(`${n} ${d} m${layerOf(yy) !== under ? layerOf(yy) < under ? ' ↑' : ' ↓' : ''}`, Math.max(w * 0.2, px), y + 30, col, 13); } };
@@ -54,9 +59,9 @@ export class Overlay {
     if (this.hitT > 0) { c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); for (const [a, b] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { c.moveTo(x + a * 10, y + b * 10); c.lineTo(x + a * 16, y + b * 16); } c.stroke(); } c.lineCap = 'butt';
     // legenda do alvo e o que a tecla de interagir faz
     let n = '', bar = '', act = ''; const E = `<kbd>${keys.label('interagir')}</kbd> `;
-    if (h?.ent) { const e = h.ent; n = e.k < 20 ? ZT[ZT_BY_ID[e.k]].name : ANIMALS[ANIMAL_BY_ID[e.k]]?.name || ''; }
+    if (h?.ent) { const e = h.ent; n = e.k < 20 ? ZT[ZT_BY_ID[e.k]].name : ANIMALS[ANIMAL_BY_ID[e.k]]?.name || ''; const L = LIVESTOCK[ANIMAL_BY_ID[e.k]]; if (L) { if (e.f & 64) n += ' (cria)'; if (Math.hypot(e.x - me.x, e.y - me.y) < 2.8) act = FEED.has(it?.id) ? E + 'Alimentar' : e.f & 32 && L.verb ? E + L.verb : e.f & 128 ? '' : '<small>dá-lhe trigo, cenouras ou ração</small>'; } }
     else if (h?.o && Math.hypot(h.x - me.x, h.y - me.y) < 4) { const o = OBJECTS[h.o], hp = G.world.getH(h.tx, h.ty); n = o.name; if (o.tool === 'pick' && Math.hypot(h.x - me.x, h.y - me.y) < 2.6 && (d?.pick || 0) < o.tier) n += `<small>precisa de ${o.tier > 1 ? 'picareta de ferro' : 'picareta'}</small>`; if (o.hp > 10 && hp && hp < o.hp) bar = `<i><b style="width:${Math.round(hp / o.hp * 100)}%"></b></i>`; if (o.station && Math.hypot(h.x - me.x, h.y - me.y) < 3.4) act = `<kbd>${keys.label('inventario')}</kbd> Usar`; }
-    const near = (o) => o.door ? (o.open ? 'Fechar' : 'Abrir') : o.chest ? 'Abrir baú' : o.bed ? (G.time.ph === 'noite' || G.time.ph === 'crepusculo' ? 'Dormir' : 'Renascer aqui') : o.passage ? (o.passage > 0 ? 'Descer à mina' : 'Subir à superfície') : o.loot ? (o.loot === 'tesouro' ? 'Abrir o cofre' : 'Revistar') : o.lamp ? 'Tocar' : o.seal != null ? 'Acender' : o.push ? 'Empurrar' : o.lever ? 'Puxar' : o.tablet ? 'Ler' : o.note ? 'Ler' : o.generator || o.purifier ? 'Abastecer' : 'Interagir';
+    const near = (o) => o.shop ? 'Negociar' : o.crop === 2 ? 'Colher' : o.relight ? 'Acender (1 madeira)' : o.door ? (o.open ? 'Fechar' : 'Abrir') : o.chest ? 'Abrir baú' : o.bed ? (G.time.ph === 'noite' || G.time.ph === 'crepusculo' ? 'Dormir' : 'Renascer aqui') : o.passage ? (o.passage > 0 ? 'Descer à mina' : 'Subir à superfície') : o.loot ? (o.loot === 'tesouro' ? 'Abrir o cofre' : 'Revistar') : o.lamp ? 'Tocar' : o.seal != null ? 'Acender' : o.push ? 'Empurrar' : o.lever ? 'Puxar' : o.tablet ? 'Ler' : o.note ? 'Ler' : o.generator || o.purifier ? 'Abastecer' : 'Interagir';
     const dn = G.players.find(p => p.id !== G.myId && p.f & 1 && Math.hypot(p.x - me.x, p.y - me.y) < 1.8); const dr = G.drops.reduce((b, q) => { const k = Math.hypot(q.x - me.x, q.y - me.y); return k < (b?.[1] ?? 1.7) ? [q, k] : b; }, null);
     if (dn) act = E + `(manter) Reanimar ${esc(dn.n)}`; else if (dr) act = E + `Apanhar ${dr[0].bp ? 'mochila' : esc(G.items[dr[0].it].name)}`; else if (h?.o && OBJECTS[h.o].interact && Math.hypot(h.x - me.x, h.y - me.y) < 2.4) act = E + near(OBJECTS[h.o]); else if (layerOf(me.y) === 0 && G.world.getT(Math.floor(me.x), Math.floor(me.y)) === T.AGUA_FUNDA) act = E + 'Mergulhar';
     const fb = G.players.find(p => p.id === G.myId)?.fb; if (fb && fb[2]) act = '<b>PUXA!</b>';

@@ -121,6 +121,7 @@ function terrainTile(id, v, rotten) {
   if (id === T.FUNDO) for (let k = 0; k < 3; k++) { const [x, y] = at(k); ctx.fillStyle = shade(base, k ? 0.14 : -0.16); ctx.fillRect(x, y, 4, 1); ctx.fillRect(x + 2, y + 1, 4, 1); }
   if (id === T.RUINA || id === T.CAMARA || id === T.PLACA_PESO) { ctx.fillStyle = shade(base, -0.3); ctx.fillRect(0, 15, L, 1); ctx.fillRect(15, 0, 1, L); ctx.fillStyle = shade(base, 0.16); ctx.fillRect(0, 0, L, 1); ctx.fillRect(0, 0, 1, L); if (v === 1) { const [x, y] = at(0); ctx.fillStyle = shade(base, -0.25); ctx.fillRect(x, y, 1, 4); ctx.fillRect(x + 1, y + 3, 3, 1); } if (v === 2) { const [x, y] = at(1); ctx.fillStyle = '#4f7a4c'; ctx.fillRect(x, y, 3, 2); } }
   if (id === T.PLACA_PESO) { ctx.strokeStyle = '#f0d070'; ctx.lineWidth = 1; ctx.strokeRect(3.5, 3.5, 9, 9); ctx.fillStyle = '#f0d070'; ctx.fillRect(7, 7, 2, 2); }
+  if (id === T.HORTA || id === T.HORTA_MOLHADA) for (let y = 0; y < L; y += 4) { ctx.fillStyle = shade(base, -0.28); ctx.fillRect(0, y, L, 1); ctx.fillStyle = shade(base, 0.14); ctx.fillRect(0, y + 2, L, 1); for (let k = 0; k < 2; k++) P((rnd(y + k) * L) | 0, y + 3, shade(base, 0.24)); }
   if (id === T.CRATERA) for (let k = 0; k < 3; k++) { const [x, y] = at(k); P(x, y, '#55662a'); }
   const [big, bctx] = canvas(S, S); bctx.drawImage(c, 0, 0, S, S);
   add((rotten ? 'r' : 't') + id + '_' + v, big);
@@ -217,6 +218,18 @@ const OBJ_DRAW = {
   [O.CAIXA_MILITAR]: (d) => { d.rect(3, 7, 26, 18, '#4a5a30').rect(3, 7, 26, 3, '#5f7040').rect(6, 13, 20, 1, '#2a3418').rect(13, 15, 6, 4, '#c0b060'); },
   [O.CORACAO]: (d) => { d.circ(16, 16, 13, '#1e2a10').circ(16, 16, 10, '#5a7a1a').circ(13, 13, 5, '#9ac040').circ(19, 18, 4, '#6a8a1a').circ(12, 12, 2, '#e0ff90'); d.line(3, 6, 10, 11, '#3a4a1a', 2).line(29, 8, 22, 12, '#3a4a1a', 2).line(5, 28, 11, 21, '#3a4a1a', 2); },
   [O.PAREDE_BETAO]: (d) => { d.rect(0, 0, 32, 32, '#7c7a72').rect(0, 0, 32, 3, '#a09d94'); d.rect(0, 15, 32, 2, '#5c5a54'); for (const [x, y] of [[5, 7], [20, 9], [11, 22], [25, 25], [16, 4]]) d.rect(x, y, 2, 2, '#66645c'); d.line(22, 18, 27, 28, '#55534c', 2); },
+  ...Object.fromEntries([0, 1, 2].flatMap(j => [
+    [O.TRIGO_1 + j, (d) => { for (let i = 0; i < 8; i++) { const x = 4 + (i % 4) * 8, y = i < 4 ? 15 : 30, h = [6, 11, 14][j]; d.line(x, y, x + (i % 2 ? 1 : -1), y - h, j === 2 ? '#d0a840' : '#7aa840', 2); if (j === 2) d.ell(x + (i % 2 ? 1 : -1), y - h, 2, 4, '#eccc64'); } }],
+    [O.CENOURA_1 + j, (d) => { for (const [x, y] of [[9, 14], [23, 14], [9, 28], [23, 28]]) { for (let i = -1; i <= 1; i++) d.line(x, y, x + i * (2 + j * 2), y - 5 - j * 3, '#4f9a3c', 2); if (j === 2) d.ell(x, y, 3, 2, '#e87828'); } }],
+    [O.TOMATE_1 + j, (d) => { for (const [x, y] of [[9, 15], [23, 15], [9, 30], [23, 30]]) { d.ell(x, y - 2 - j * 3, 3 + j * 1.5, 2 + j * 3, '#3f7c30'); if (j === 2) d.circ(x - 3, y - 5, 2, '#d8362a').circ(x + 2, y - 11, 2, '#d8362a').circ(x + 3, y - 4, 2, '#e85040'); } }],
+    [O.BATATA_1 + j, (d) => { for (const [x, y] of [[9, 14], [23, 14], [9, 28], [23, 28]]) { d.ell(x, y - 2, 3 + j * 2, 2 + j * 1.5, j === 2 ? '#5c8a3a' : '#467c38').px(x, y - 4, '#8abc60'); if (j === 2) d.circ(x + 4, y + 1, 2, '#b89058').px(x - 1, y - 4, '#f0e8ff'); } }],
+  ])),
+  [O.VEDACAO]: (d) => OBJ_DRAW[O.CERCA](d),
+  [O.CANCELA]: (d) => { d.rect(1, 3, 4, 26, '#6a4422').rect(27, 3, 4, 26, '#6a4422').rect(5, 8, 22, 3, '#b07a44').rect(5, 15, 22, 3, '#b07a44').rect(5, 22, 22, 3, '#b07a44').line(6, 24, 26, 9, '#8a5a30', 2).rect(23, 14, 3, 4, '#404448'); },
+  [O.CANCELA_ABERTA]: (d) => { d.rect(1, 3, 4, 26, '#6a4422').rect(27, 3, 4, 26, '#6a4422').rect(4, 20, 4, 11, '#b07a44'); },
+  [O.FOGUEIRA_APAGADA]: (d) => { for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; d.circ(16 + Math.cos(a) * 10, 17 + Math.sin(a) * 10, 3, '#6a6a70'); } d.circ(16, 17, 7, '#2e2a28').line(9, 22, 23, 12, '#1c1614', 3).line(9, 12, 23, 22, '#1c1614', 3); },
+  [O.MERCADOR]: (d) => { d.rect(10, 8, 12, 12, '#54683c').circ(16, 7, 5, '#d8a888').rect(9, 2, 14, 3, '#6a4c30').rect(1, 18, 30, 11, '#8e6438').rect(1, 27, 30, 3, '#5a3c20').rect(4, 20, 6, 5, '#3a7a5a').rect(13, 20, 6, 5, '#a83a30').rect(22, 20, 6, 5, '#e0b040'); for (let i = 0; i < 6; i++) d.rect(i * 5 + 1, 0, 5, 3, i % 2 ? '#e8dcc0' : '#a83a30'); },
+  [O.CAIXA_AEREA]: (d) => { d.rect(3, 6, 26, 22, '#6a7448').rect(3, 6, 26, 3, '#8a9460').rect(8, 6, 3, 22, '#3a3f2a').rect(21, 6, 3, 22, '#3a3f2a').rect(14, 11, 4, 12, '#c03828').rect(10, 15, 12, 4, '#c03828').poly([22, 2, 32, 0, 32, 14, 26, 10], '#d88838'); },
   [O.CERCA]: (d) => { d.rect(4, 4, 4, 26, '#8a5a30').rect(24, 4, 4, 26, '#8a5a30').rect(0, 9, 32, 4, '#a06c3a').rect(0, 20, 32, 4, '#a06c3a').rect(4, 2, 4, 3, '#b07a44').rect(24, 2, 4, 3, '#b07a44'); },
   [O.CULTIVO]: (d) => { d.rect(2, 22, 28, 6, '#5a4228'); for (let i = 0; i < 4; i++) { const x = 5 + i * 7; d.line(x, 26, x, 10, '#6a9a34', 2).line(x, 16, x - 3, 12, '#7aae40', 2).line(x, 14, x + 3, 9, '#7aae40', 2); if (i % 2 === 0) d.rect(x - 1, 7, 3, 3, '#d8c040'); else d.rect(x + 1, 9, 3, 3, '#c03a3a'); } },
   [O.MESA]: (d) => { d.rect(4, 7, 24, 16, '#9a6a3a').rect(4, 7, 24, 3, '#b8844c').rect(6, 22, 3, 6, '#6a4422').rect(23, 22, 3, 6, '#6a4422').rect(12, 11, 7, 5, '#d8d0b8').rect(13, 12, 5, 1, '#8a8070'); },
@@ -321,6 +334,9 @@ function animal(d, t, k = 0) {
   const s = SWING[k] * 0.6, lc = t === 'javali' ? '#2a2018' : t === 'veado' ? '#7a5230' : '#806448', w = t === 'coelho' ? 4 : 6;
   if (s) d.rect(20 + s, 14 - w, 4, 3, lc).rect(20 - s, 15 + w, 4, 3, lc).rect(7 - s, 14 - w, 4, 3, lc).rect(7 + s, 15 + w, 4, 3, lc);
   if (t === 'coelho') { d.ell(15, 16, 7, 5, '#a08060').circ(22, 16, 4, '#a08060').ell(22, 11, 1.5, 4, '#b09070').ell(22, 21, 1.5, 4, '#b09070').circ(9, 16, 2, '#f0f0f0').px(24, 15, '#101010'); }
+  if (t === 'galinha') { d.ell(15, 16, 7, 6, '#f2ece0').poly([9, 16, 4, 11, 4, 21], '#dcd2be').circ(22, 16, 3.5, '#f8f4ea').rect(25, 15, 3, 2, '#e89a28').rect(20, 15, 4, 2, '#d03028'); }
+  if (t === 'ovelha') { d.ell(14, 16, 11, 9, '#e8e2d4').ell(13, 14, 8, 6, '#f6f2e8').ell(25, 16, 4.5, 3.5, '#40362e').px(27, 14, '#f0e8d0').px(27, 18, '#f0e8d0'); }
+  if (t === 'vaca') { d.ell(13, 16, 13, 10, '#eee8dc').ell(9, 12, 5, 4, '#3a2c24').ell(17, 20, 5, 4, '#3a2c24').ell(26, 16, 5, 5, '#3a2c24').rect(28, 13, 3, 6, '#e0a8a0').line(24, 11, 26, 8, '#e8dcb8', 2).line(24, 21, 26, 24, '#e8dcb8', 2); }
   if (t === 'veado') { d.ell(14, 16, 11, 6, '#9a6a3a').circ(26, 16, 4, '#9a6a3a').line(27, 13, 30, 6, '#d8c8a0', 1).line(27, 19, 30, 26, '#d8c8a0', 1).line(29, 8, 26, 6, '#d8c8a0', 1).line(29, 24, 26, 26, '#d8c8a0', 1).px(28, 15, '#101010'); }
   if (t === 'javali') { d.ell(14, 16, 11, 8, '#4a3a2a').circ(25, 16, 5, '#5a4632').rect(29, 13, 2, 2, '#e8e0c0').rect(29, 18, 2, 2, '#e8e0c0').rect(6, 10, 10, 2, '#2a2018').px(26, 14, '#101010'); }
 }
@@ -348,6 +364,22 @@ const ICON = {
   carne_podre: (d) => { d.ell(16, 17, 11, 8, '#6a7a40').circ(12, 15, 3, '#8a9a50').px(20, 19, '#3a4a20').px(14, 21, '#3a4a20'); },
   bagas: (d) => { for (const [x, y] of [[10, 14], [17, 11], [22, 17], [14, 21], [20, 23]]) d.circ(x, y, 4, '#d0304a').px(x - 1, y - 2, '#ff90a0'); d.line(16, 4, 17, 10, '#3a6a2a', 2); },
   carne_crua: (d) => { d.ell(16, 16, 11, 8, '#d05060').ell(14, 15, 6, 4, '#e88090').circ(25, 20, 3, '#f0f0e0'); },
+  enxada: (d) => { d.line(7, 28, 22, 7, '#8a5a30', 3).poly([17, 3, 29, 9, 26, 15, 20, 10], '#9a9aa2').line(18, 4, 28, 9, '#d0d0d8', 1); },
+  regador: (d) => { d.rect(9, 12, 13, 15, '#5a8a9a').rect(9, 12, 13, 3, '#7ab0c0').line(22, 22, 29, 12, '#5a8a9a', 3).rect(26, 9, 5, 4, '#8ac0d0').line(10, 11, 14, 5, '#3a6a7a', 2).line(14, 5, 20, 11, '#3a6a7a', 2); },
+  trigo: (d) => { for (let i = -2; i <= 2; i++) { d.line(16, 29, 16 + i * 5, 11, '#b08c34', 1.5); for (let k = 0; k < 3; k++) d.ell(16 + i * (5 - k * 0.5), 6 + k * 4 + Math.abs(i), 2.2, 2.6, k % 2 ? '#d8b048' : '#ecc860'); } d.rect(12, 21, 8, 3, '#8a5a30'); },
+  cenoura: (d) => { d.poly([10, 10, 20, 12, 25, 28, 21, 29], '#e87828').poly([10, 10, 14, 10, 22, 28, 21, 29], '#f49848').line(12, 10, 7, 3, '#4f9a3c', 2).line(14, 10, 14, 2, '#5cac44', 2).line(15, 11, 21, 4, '#4f9a3c', 2); },
+  tomate: (d) => { d.circ(16, 18, 10, '#d8362a').circ(13, 15, 3, '#f07060').line(16, 9, 10, 7, '#3f7c30', 2).line(16, 9, 22, 7, '#3f7c30', 2).line(16, 10, 16, 4, '#3f7c30', 2); },
+  batata: (d) => { d.ell(16, 17, 11, 8, '#b89058').ell(14, 14, 6, 3, '#cca870').px(20, 18, '#7a5c34').px(11, 20, '#7a5c34').px(16, 22, '#7a5c34'); },
+  ...Object.fromEntries([['trigo', '#e0bc50'], ['cenoura', '#e87828'], ['tomate', '#d8362a'], ['batata', '#b89058']].map(([k, c]) => ['sementes_' + k, (d) => { d.poly([7, 9, 25, 9, 27, 28, 5, 28], '#c8ac78').rect(8, 6, 16, 4, '#a88c58').circ(16, 19, 6, '#f0e4c4').circ(16, 19, 4, c); }])),
+  racao: (d) => { d.poly([6, 10, 26, 10, 28, 28, 4, 28], '#9a7a4a').rect(9, 6, 14, 5, '#7a5c34').circ(12, 20, 2, '#e0bc50').circ(18, 18, 2, '#e0bc50').circ(16, 24, 2, '#c84040').circ(22, 23, 2, '#e0bc50'); },
+  ovo: (d) => { d.ell(16, 18, 8, 10, '#f0dcc0').ell(13, 14, 3, 4, '#fff4e4'); },
+  leite: (d) => { d.rect(10, 10, 12, 18, '#f4f4f0').rect(12, 4, 8, 6, '#d8d8d4').rect(11, 3, 10, 3, '#4a8ac0').rect(10, 16, 12, 6, '#8ac0e8'); },
+  la: (d) => { d.circ(11, 18, 7, '#e8e2d4').circ(20, 19, 7, '#dcd6c6').circ(15, 12, 7, '#f6f2e8').circ(22, 13, 5, '#ece6d8'); },
+  pao: (d) => { d.ell(16, 18, 12, 8, '#b06c30').ell(16, 16, 11, 6, '#d09048').line(10, 13, 13, 19, '#f0c888', 2).line(16, 12, 18, 19, '#f0c888', 2).line(21, 13, 23, 18, '#f0c888', 2); },
+  batata_assada: (d) => { d.ell(16, 19, 12, 8, '#8a5a30').ell(16, 16, 8, 4, '#f0d890').rect(14, 13, 4, 3, '#fff4b0'); },
+  sopa_legumes: (d) => { d.ell(16, 19, 13, 9, '#4a5a6a').ell(16, 15, 11, 5, '#d87838').circ(12, 15, 2, '#f0a040').circ(18, 14, 2, '#5cac44').circ(21, 16, 2, '#e8d0a0'); },
+  omelete: (d) => { d.ell(16, 18, 13, 8, '#e8e8e8').ell(16, 17, 10, 6, '#f4c840').circ(12, 16, 2, '#d8362a').circ(19, 18, 2, '#d8362a').circ(17, 14, 1.5, '#4f9a3c'); },
+  bolo: (d) => { d.rect(5, 15, 22, 12, '#c88848').rect(5, 12, 22, 5, '#f8ece0').rect(5, 20, 22, 2, '#a83050'); for (const x of [9, 16, 23]) d.circ(x, 11, 2.5, '#c02848'); },
   carne_cozinhada: (d) => { d.ell(16, 16, 11, 8, '#8a4a2a').ell(14, 15, 6, 4, '#a86a3a').circ(25, 20, 3, '#f0f0e0'); },
   bagas_assadas: (d) => { for (const [x, y] of [[10, 14], [17, 11], [22, 17], [14, 21], [20, 23]]) d.circ(x, y, 4, '#7a2030').px(x - 1, y - 2, '#c05060'); },
   estufado: (d) => { d.ell(16, 18, 12, 9, '#6a4a3a').ell(16, 15, 10, 5, '#a06030').circ(12, 15, 2, '#d05050').circ(19, 14, 2, '#50a050'); },

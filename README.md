@@ -1,4 +1,4 @@
-# Rotbound — Preso à Podridão (v0.5)
+# Rotbound — Preso à Podridão (v0.6)
 
 Sobrevivência cooperativa em 3D, na primeira pessoa, com zombies, construção e crafting, para 1 a 4 jogadores em LAN ou pela internet.
 Feito em JavaScript com **three.js** (3D), **Phaser 3** (vista de cima) e **Electron** (app de PC + rede local), como pede o documento de design.
@@ -59,13 +59,19 @@ As teclas mudam-se em **Configurações → Teclas**.
 - **Ruínas e naufrágios**: os naufrágios têm caixotes; as ruínas têm um enigma (lanternas, estátuas ou símbolos) que abre a câmara do tesouro. Há santuários iguais em algumas grutas.
 - **Pescar**: com uma cana na mão, clica para lançar. Quando a boia mergulhar, clica outra vez. O isco e as canas melhores encurtam a espera e trazem peixes mais raros.
 
+### Tempo, acontecimentos e quintas
+- **Tempo**: a chuva apaga as fogueiras ao relento (põe-nas debaixo de telha ou entre duas paredes), rega a horta, abafa o barulho e faz o peixe morder mais. Na trovoada os raios procuram as árvores. No nevoeiro vês menos, e os zombies também.
+- **Acontecimentos**: de dia, de vez em quando, um avião larga uma caixa, passa um mercador, uma horda atravessa o mapa, um acampamento pede socorro ou cai um meteorito. A bússola e o mapa mostram onde.
+- **Horta**: cava a relva com a **enxada**, semeia, rega com o **regador** (enche-se na água) e colhe com **E**. Só cresce com a terra molhada. As sementes vêm dos cultivos abandonados, da erva alta e do mercador.
+- **Animais**: com trigo, cenouras ou ração na mão, as galinhas, ovelhas e vacas seguem-te. **E** alimenta: duas vezes domestica. Alimentadas dão ovos, lã e leite, e duas da mesma espécie têm crias. Fecha-as com vedações e uma cancela.
+
 ### Do 3D ao mapa
 Afasta o zoom com **Ctrl + roda** ou **−**: a câmara sobe da primeira pessoa para a vista 2D, onde também se joga, e continuando a afastar chega ao mapa do mundo. Aproximar (**+**) faz o caminho inverso. **M** vai direto ao mapa e volta. Em Configurações → Jogo, a roda sozinha também pode fazer o zoom.
 
 ### Configurações
 No menu principal e na pausa: **Jogo** (sensibilidade, roda, balanço, tremor, bússola, minimapa, tamanho da interface), **Vídeo** (qualidade, sombras, erva, distância de visão, resolução, campo de visão, brilho, ecrã inteiro), **Som e voz** e **Teclas**. Se o jogo estiver lento, começa por Vídeo → Qualidade → Baixa.
 
-Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`, `/tp x y`, `/centro`, `/mina`, `/lago`, `/zombie tipo n`, `/xp n`, `/guardar`, `/ajuda`.
+Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`, `/tp x y`, `/centro`, `/mina`, `/lago`, `/tempo chuva`, `/evento aviao`, `/quinta`, `/zombie tipo n`, `/xp n`, `/guardar`, `/ajuda`.
 
 ## O que está feito (por secção do documento)
 
@@ -78,10 +84,13 @@ Comandos de teste (chat, só o anfitrião): `/noite [n]`, `/dia`, `/dar item n`,
 - **Cavernas** — segunda profundidade por baixo de todo o mapa. As entradas de mina ficam nas montanhas (E para descer, E na escada para subir). Lá em baixo é sempre escuro: túneis e galerias com mais minério, cogumelos, caixotes de mineiro e o Rastejante, um morto-vivo só das cavernas. Os mundos antigos também as têm.
 - **Fundo dos lagos** — terceira profundidade: algas, corais, ostras, naufrágios e ruínas com enigmas, percas, carpas, medusas, lúcios gigantes e Afogados. Equipamento de mergulho, tridente e espingarda de arpões.
 - **Pesca** — três canas, isco e oito peixes para apanhar e cozinhar.
+- **Meteorologia** — céu limpo, nublado, chuva, trovoada e nevoeiro, com efeito nas fogueiras, no barulho, na pesca, na horta e no que os zombies veem.
+- **Acontecimentos** — caixa aérea, mercador com trocas, horda de passagem, acampamento cercado e meteorito.
+- **Quintas** — quatro cultivos, rega, galinhas, ovelhas e vacas que se domesticam e se reproduzem, vedações e comida nova.
 - **Trocas** — T junto de um companheiro abre a janela de troca: cada um põe até 8 itens e a troca só se faz quando os dois confirmam a mesma oferta.
 - **Livros e receitas** — quase todas as receitas das bancadas começam bloqueadas; os livros (Carpintaria, Metalurgia, Manual de Armas, Química) estão nas estantes de casas, quintas, cabanas, oficinas, bibliotecas, hospitais e bunkers. Cada livro ensina uma receita a todo o grupo. A bancada seguinte só se pode fazer depois de aprender todas as receitas da atual.
 - **Missões** — canto superior direito (J esconde): 25 missões principais em cadeia, do primeiro machado até purificar o Coração, e 2 missões diárias que mudam a cada amanhecer. São do grupo: recompensas para todos.
-- **Conquistas** — separador Conquistas (Tab): 47 conquistas do grupo em 5 categorias, com progresso e aviso quando se desbloqueiam.
+- **Conquistas** — separador Conquistas (Tab): 55 conquistas do grupo em 5 categorias, com progresso e aviso quando se desbloqueiam.
 - **9–10. Crafting e construção** — todas as receitas das 5 estações + fogueira (em `shared/data/recipes.json`), modo de construção com pré-visualização, recolher blocos, martelo, armadilhas, minas, torres automáticas (balas de um baú encostado), geradores, holofotes, luz real à noite.
 - **11. Progressão** — XP, níveis e as 20 habilidades das 4 árvores.
 - **12. Podridão e vitória** — a Podridão cresce todas as noites, infeta, apodrece paredes; Purificador limpa 30 blocos; levá-lo ao Coração da Podridão inicia o cerco final de 3 min → vitória e modo livre.
@@ -117,9 +126,9 @@ Os mapas estão em `shared/data/estruturas/` e abrem no [Tiled](https://www.mape
 Ao abrir, a app pergunta ao GitHub (`chicaoooo/Rotbound`) qual é o último Release. Se houver uma versão mais recente, o menu mostra um aviso com o botão **Atualizar**, que descarrega o instalador e o abre.
 
 Para publicar uma versão nova:
-1. `npm run versao 0.5.0` (muda a versão no jogo e no instalador).
-2. `npm run instalador` (como administrador) → `dist/Rotbound Setup 0.5.0.exe`.
-3. No GitHub: **Releases → Draft a new release**, tag **`v0.5.0`**, anexa o `Rotbound Setup 0.5.0.exe` e publica.
+1. `npm run versao 0.6.0` (muda a versão no jogo e no instalador).
+2. `npm run instalador` (como administrador) → `dist/Rotbound Setup 0.6.0.exe`.
+3. No GitHub: **Releases → Draft a new release**, tag **`v0.6.0`**, anexa o `Rotbound Setup 0.6.0.exe` e publica.
 
 O repositório tem de ser **público** (com um repositório privado a app não consegue ver os Releases).
 
@@ -127,6 +136,6 @@ O repositório tem de ser **público** (com um repositório privado a app não c
 Num PC com Windows e Node.js instalado, dentro da pasta do projeto:
 ```bash
 npm install
-npm run exe          # dist/Rotbound-0.5.0-portatil.exe  (um só ficheiro, não instala nada)
-npm run instalador   # dist/Rotbound Setup 0.5.0.exe       (instalador com atalhos)
+npm run exe          # dist/Rotbound-0.6.0-portatil.exe  (um só ficheiro, não instala nada)
+npm run instalador   # dist/Rotbound Setup 0.6.0.exe       (instalador com atalhos)
 ```

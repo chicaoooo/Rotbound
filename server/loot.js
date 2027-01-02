@@ -10,6 +10,7 @@ export const LOOT = {
     ['pistola', 1, 1, 0.12], ['armadura_couro', 1, 1, 0.15], ['mina', 1, 1, 0.15]],
   naufragio: [['sucata', 2, 4, 0.6], ['corda', 1, 3, 0.5], ['lingote', 1, 3, 0.35], ['tecido', 2, 4, 0.4], ['arpao', 2, 5, 0.3], ['componente', 1, 2, 0.25], ['perola', 1, 1, 0.12], ['polvora', 2, 4, 0.2],
     ['barbatanas', 1, 1, 0.05], ['mascara', 1, 1, 0.06], ['kit_medico', 1, 1, 0.08]],
+  aerea: [['balas', 15, 30, 1], ['kit_medico', 1, 2, 0.8], ['componente', 3, 6, 0.9], ['lingote', 4, 8, 0.8], ['cartuchos', 6, 12, 0.6], ['combustivel', 2, 4, 0.6], ['antibioticos', 1, 3, 0.5], ['molotov', 1, 3, 0.4], ['mina', 1, 3, 0.3], ['racao', 4, 8, 0.4], ['cristal', 1, 2, 0.25]],
   tesouro: [['perola', 2, 4, 1], ['lingote', 5, 10, 1], ['componente', 2, 5, 0.9], ['cristal', 2, 4, 0.7], ['balas', 10, 24, 0.5], ['kit_medico', 1, 2, 0.5], ['tridente', 1, 1, 0.3], ['garrafa_ar', 1, 1, 0.2], ['cana_mestre', 1, 1, 0.12], ['cacadeira', 1, 1, 0.12]],
 };
 
@@ -69,5 +70,9 @@ export const NOTES = [
   'Debaixo de água as balas não servem para nada. Um arpão serve.',
   'Das fendas do fundo sai ar. Já me salvaram duas vezes.',
   'O peixe morde melhor com isco. E à noite sobem as enguias.',
+  'Com trigo na mão, as vacas vêm atrás de mim. Duas mãos-cheias e já não se vão embora.',
+  'A terra só dá com água. Quando chove, não preciso do regador.',
+  'Se passar uma horda ao longe, deita-te e não respires. Eles não vêm por ti. Ainda.',
+  'Na trovoada não fiques debaixo das árvores.',
   'Se fores mordido demasiadas vezes, a febre não passa. E depois já não és tu.',
 ];
